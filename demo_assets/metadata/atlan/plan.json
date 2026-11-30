@@ -1,0 +1,945 @@
+{
+  "slug": "bank_enterprise_performance",
+  "connector": "bigquery",
+  "database": "atscale-sales-demo",
+  "schema": "BANK_ENTERPRISE_PERFORMANCE",
+  "glossary": {
+    "name": "Bank Enterprise Performance (demo)",
+    "description": "Synthetic enterprise-performance data for a fictional US regional bank with a consumer bank and a commercial bank. Four line-of-business fact tables (retail deposits as a monthly branch snapshot, consumer loan originations with as-of delinquency, commercial payments fees by client and month, and CRE / middle market loan facilities as a monthly snapshot) share seven conformed dimensions: date, line of business, market, branch, product, customer and risk rating. The window is 36 months, 2023-07-01 to 2026-06-30, with the latest snapshot in June 2026. It answers deposit balances, growth, mix and attrition by region, branch, product and segment; consumer originations, loan size, rate and delinquency by vintage, state and market; payments fee revenue and growth by product, industry vertical and client; commercial commitments, outstandings, credit-quality mix, non-performing balances and net interest margin; and cross-line-of-business rollups by region. Thirteen stories are planted in the data and documented below with their real numbers. The primary copy lives in BigQuery (atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE); the same tables are also loaded in Snowflake as BANK_ENTERPRISE_PERFORMANCE_DEMO.BANK_ENTERPRISE_PERFORMANCE (schema checked 2026-11-28)."
+  },
+  "terms": [
+    {
+      "name": "Deposit Balance",
+      "abbreviation": "",
+      "description": "Money customers hold in checking, savings, money market and CD accounts at the bank, measured at the month-end snapshot. June 2026 total: $117.5B across 15.2M accounts. Business rules: Semi-additive: sum across branches, products and segments for one snapshot; never across months. Synonyms: deposits, EOM balance, end-of-month balance, deposit book, total deposits. Metrics: eom_balance, eom_balance_prior_year, eom_balance_yoy_growth_pct."
+    },
+    {
+      "name": "Average Daily Balance",
+      "abbreviation": "ADB",
+      "description": "The average of a deposit position's daily balances over the snapshot month, as opposed to its closing balance. Business rules: Semi-additive like the closing balance: one snapshot at a time. Synonyms: ADB, average balance. Metrics: average_daily_balance."
+    },
+    {
+      "name": "Snapshot Balance",
+      "abbreviation": "",
+      "description": "A balance recorded once a month as of the snapshot date. Deposits and commercial facilities are stored this way; a snapshot row restates the balance rather than adding to it. Business rules: Read as of one snapshot_date (the 1st of each month; 2026-06-01 is current). For a quarter or year, take its last snapshot. Synonyms: semi-additive balance, point-in-time balance, month-end snapshot. Metrics: eom_balance, outstanding_balance, commitment_amount."
+    },
+    {
+      "name": "Deposit Mix",
+      "abbreviation": "",
+      "description": "The share of total deposit balances held by each customer segment, product or region at one snapshot. Business rules: June 2026 by segment: Mass Market 43.7%, Mass Affluent 30.7%, Private / HNW 17.7%, Small Business 7.9%. Synonyms: deposit composition, deposit mix by segment. Metrics: deposit_mix_share_pct."
+    },
+    {
+      "name": "Deposit Attrition",
+      "abbreviation": "",
+      "description": "Deposit accounts closed in a month, and the balance run-off that goes with them. The closure rate is accounts closed divided by open accounts. Synonyms: attrition, account closures, runoff, churn. Metrics: accounts_closed, deposit_closure_rate."
+    },
+    {
+      "name": "Breakout Branch",
+      "abbreviation": "",
+      "description": "A branch whose deposits grow far faster than its region. In this data every branch in the Denver CO and Boise ID markets is a breakout branch. Synonyms: high-growth branch, fastest-growing branch. Metrics: eom_balance."
+    },
+    {
+      "name": "Region",
+      "abbreviation": "",
+      "description": "One of four geographic regions of the bank's 15-state footprint: Great Lakes, Northeast, Pacific and Rocky Mountains. Business rules: Deposits and consumer loans take the branch's region; commercial payments and facilities take the customer's region. The four values are identical in every table. Synonyms: geography, footprint region. Metrics: commercial_share_pct."
+    },
+    {
+      "name": "Market",
+      "abbreviation": "",
+      "description": "A metro area served by the bank's branches, e.g. Cleveland OH or Denver CO; 30 markets in 15 states. Synonyms: metro, MSA, market area."
+    },
+    {
+      "name": "Line of Business",
+      "abbreviation": "LOB",
+      "description": "One of the bank's five businesses: Retail Deposits, Consumer Lending, Commercial Payments, Commercial Real Estate and Middle Market Lending, grouped into the Consumer Bank and the Commercial Bank. Business rules: Every fact rolls to LOB through dim_product.line_of_business; only the facility fact also has lob_id. Synonyms: LOB, business line."
+    },
+    {
+      "name": "Loan Origination",
+      "abbreviation": "",
+      "description": "A consumer loan booked by the bank, counted once on its origination date with its original principal. Synonyms: originations, bookings, new loans, funded loans. Metrics: loan_amount_originated, loan_count, average_loan_size, loan_amount_originated_yoy_growth_pct."
+    },
+    {
+      "name": "Loan Vintage",
+      "abbreviation": "",
+      "description": "The year-month a loan was originated (YYYY-MM). Loans are grouped by vintage to compare the credit performance of cohorts booked at different times. Business rules: The 2024-01..2024-06 vintages (2024-H1) are the planted bad vintage. Synonyms: vintage, cohort, origination cohort. Metrics: any_dpd_rate."
+    },
+    {
+      "name": "Delinquency",
+      "abbreviation": "",
+      "description": "A consumer loan whose payment is past due, bucketed as 30 DPD (30-59 days), 60 DPD (60-89 days) or 90+ DPD (90 days or more). 'Current' means not past due. Business rules: As of June 2026 only; there is no delinquency history. Synonyms: DPD, days past due, past due, arrears. Metrics: delinquent_loan_count, dpd_30_loan_count, dpd_60_loan_count, dpd_90_loan_count."
+    },
+    {
+      "name": "Any-DPD Rate",
+      "abbreviation": "",
+      "description": "The share of consumer loans that are 30, 60 or 90+ days past due: delinquent loans divided by all loans. Portfolio-wide 7.0%; indirect auto 11.5%. Business rules: A count ratio of sums, not balance-weighted and not an average of per-group rates. Synonyms: delinquency rate, past-due rate, any-DPD. Metrics: any_dpd_rate, dpd_30_rate, dpd_60_rate, dpd_90_rate."
+    },
+    {
+      "name": "Home Equity Line of Credit",
+      "abbreviation": "HELOC",
+      "description": "A revolving consumer credit line secured by the borrower's home equity. Business rules: Stored as product_name 'Home Equity Line (HELOC)'; product_category 'Home Equity' also includes the closed-end Home Equity Loan. Synonyms: HELOC, home equity line. Metrics: loan_count, loan_amount_originated."
+    },
+    {
+      "name": "Indirect Auto Loan",
+      "abbreviation": "",
+      "description": "A car loan the bank funds through a dealer rather than directly with the borrower. The highest-delinquency consumer product here. Synonyms: auto loan, dealer auto, indirect auto. Metrics: loan_count, any_dpd_rate."
+    },
+    {
+      "name": "FICO Band",
+      "abbreviation": "",
+      "description": "The borrower's credit-score band at origination: <640, 640-679, 680-719, 720-759 or 760+. Synonyms: credit score band, FICO."
+    },
+    {
+      "name": "Loan-to-Value",
+      "abbreviation": "LTV",
+      "description": "The loan amount as a fraction of the collateral value at origination (0.72 = 72%). Synonyms: LTV. Metrics: average_ltv."
+    },
+    {
+      "name": "Treasury Management Fee Revenue",
+      "abbreviation": "",
+      "description": "Fees the bank earns from commercial clients for payments and treasury services: card, ACH, wire, lockbox, merchant services, real-time payments, FX and liquidity/sweep. $1.87B over the 36-month window. Business rules: Additive monthly flow. Synonyms: payments fee revenue, fee income, TM fees, treasury fees, payments revenue. Metrics: fee_revenue, fee_revenue_ytd, fee_revenue_prior_year, fee_revenue_yoy_growth_pct, fee_revenue_growth_vs_first_12mo_pct."
+    },
+    {
+      "name": "Payment Volume",
+      "abbreviation": "",
+      "description": "The dollar value of payments a commercial client sends or processes through a payments product in a month. Synonyms: payments volume, dollar volume, throughput. Metrics: payment_volume."
+    },
+    {
+      "name": "Active Payments Client",
+      "abbreviation": "",
+      "description": "A commercial customer with any payments activity in the period. 5,963 of 8,000 commercial customers use payments. Synonyms: active client, payments client. Metrics: active_client_count."
+    },
+    {
+      "name": "Industry Vertical",
+      "abbreviation": "",
+      "description": "The industry coverage group of a commercial customer: Healthcare, Technology, Industrial, Real Estate, Energy, Public Sector or Consumer. Consumer customers carry N/A. Synonyms: sector, industry, vertical, coverage group. Metrics: fee_revenue, nonperforming_balance."
+    },
+    {
+      "name": "Commitment",
+      "abbreviation": "",
+      "description": "The maximum amount the bank has agreed to lend on a CRE or middle-market facility. Business rules: Semi-additive snapshot balance. June 2026 total $91.4B. Synonyms: commitments, committed amount, facility limit. Metrics: commitment_amount."
+    },
+    {
+      "name": "Outstanding Balance",
+      "abbreviation": "",
+      "description": "The drawn, owed amount on a commercial facility at the snapshot. Business rules: Semi-additive snapshot balance. June 2026 total $69.4B. Synonyms: outstandings, drawn balance, loans outstanding, exposure. Metrics: outstanding_balance, outstanding_balance_prior_year, outstanding_balance_yoy_growth_pct."
+    },
+    {
+      "name": "Undrawn Amount",
+      "abbreviation": "",
+      "description": "Commitment not yet drawn: commitment minus outstanding (floored at zero). Synonyms: undrawn, unused commitment, availability. Metrics: undrawn_amount."
+    },
+    {
+      "name": "Risk Rating",
+      "abbreviation": "",
+      "description": "The bank's internal credit grade for a commercial facility: 1-3 Strong, 4-6 Acceptable, 7 Special Mention, 8 Substandard or 9 Doubtful. Synonyms: rating grade, credit grade, risk grade. Metrics: risk_class_share_pct."
+    },
+    {
+      "name": "Regulatory Class",
+      "abbreviation": "",
+      "description": "The regulatory bucket of a risk rating: Pass (grades 1-6), Criticized (7 Special Mention) or Classified (8 Substandard, 9 Doubtful). Business rules: June 2026 mix of outstandings: Pass 84.2%, Criticized 9.7%, Classified 6.2%. Synonyms: credit quality class, criticized, classified, pass. Metrics: risk_class_share_pct."
+    },
+    {
+      "name": "Non-performing Loan",
+      "abbreviation": "NPL",
+      "description": "A commercial facility rated Substandard or Doubtful, flagged is_nonperforming. Its outstanding balance is the non-performing balance. Synonyms: NPL, nonperforming, non-accrual, problem loan. Metrics: nonperforming_balance, npl_ratio."
+    },
+    {
+      "name": "NPL Ratio",
+      "abbreviation": "",
+      "description": "Non-performing outstanding balance divided by total outstanding balance at a snapshot. 6.12% in June 2026, up from 4.71% in December 2025. Business rules: Ratio of sums at one snapshot. Synonyms: non-performing ratio, NPL rate. Metrics: npl_ratio."
+    },
+    {
+      "name": "Net Interest Margin",
+      "abbreviation": "NIM",
+      "description": "Yield earned on a facility minus the bank's cost of funds (4.1%), in basis points. Fixed per facility for its life. Business rules: A ratio: average it, never sum it. 100 bps = 1 percentage point. Synonyms: NIM, margin, spread. Metrics: net_interest_margin_bps."
+    },
+    {
+      "name": "Commercial Share",
+      "abbreviation": "",
+      "description": "Commercial outstanding balances as a share of consumer deposits plus commercial outstandings in a region, at one snapshot. Synonyms: commercial mix, commercial vs consumer. Metrics: commercial_share_pct."
+    },
+    {
+      "name": "Year-over-Year Growth",
+      "abbreviation": "YoY",
+      "description": "Growth of a measure against the same period one year earlier: (current - prior year) / prior year. Synonyms: YoY, year over year, annual growth. Metrics: eom_balance_yoy_growth_pct, fee_revenue_yoy_growth_pct, loan_amount_originated_yoy_growth_pct, outstanding_balance_yoy_growth_pct."
+    },
+    {
+      "name": "Year-to-Date",
+      "abbreviation": "YTD",
+      "description": "From January 1 of the current year through the current month: 2026-01 through 2026-06 here. Synonyms: YTD. Metrics: fee_revenue_ytd."
+    }
+  ],
+  "tables": [
+    {
+      "name": "dim_date",
+      "description": "Conformed calendar with one row per day from 2023-07-01 to 2026-06-30 (1,096 days). Every fact joins it on its own date column: snapshot_date for the two snapshot facts, origination_date for consumer loans and activity_month for payments. Monthly facts are dated the 1st of the month, so they meet dim_date on day 1. Grain: one row per calendar day, 2023-07-01 to 2026-06-30. Gives every line of business one shared time axis (year, quarter, month, day) for trends, YTD and year-over-year comparisons. Also called: calendar, date dimension.",
+      "columns": [
+        {
+          "name": "date_id",
+          "description": "The calendar date this row describes; the primary key that every fact's date column joins to. Derivation: pandas date_range(START_DATE, DATE_DIM_END, freq='D') in _dims.build_dim_date.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "day_of_week",
+          "description": "ISO day number of the week, 1 = Monday through 7 = Sunday. Derivation: dayofweek + 1.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "day_name",
+          "description": "English name of the weekday. Values: Monday = ISO weekday 1; Tuesday = ISO weekday 2; Wednesday = ISO weekday 3; Thursday = ISO weekday 4; Friday = ISO weekday 5; Saturday = ISO weekday 6 (weekend); Sunday = ISO weekday 7 (weekend).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "day_of_month",
+          "description": "Day number within the month, 1-31. Every monthly snapshot and payments row falls on day 1.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "month_num",
+          "description": "Calendar month number, 1 = January through 12 = December.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "month_name",
+          "description": "English name of the calendar month. Values: January = Calendar month 1; February = Calendar month 2; March = Calendar month 3; April = Calendar month 4; May = Calendar month 5; June = Calendar month 6; July = Calendar month 7; August = Calendar month 8; September = Calendar month 9; October = Calendar month 10; November = Calendar month 11; December = Calendar month 12.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "year_month",
+          "description": "Year-qualified month label 'YYYY-MM' (36 values, 2023-07 to 2026-06); the Month level of the Calendar hierarchy and the easiest way to pick one snapshot month. Example values (not complete): 2023-07, 2025-06, 2026-06.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "quarter_num",
+          "description": "Calendar quarter number 1-4 (Q1 = Jan-Mar).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "quarter_name",
+          "description": "Year-qualified quarter label 'Qn YYYY', e.g. 'Q2 2026'. Sorts alphabetically by quarter number first, so order chronologically by year_num, quarter_num (or the SML quarter_sort column). Example values (not complete): Q3 2023, Q1 2026, Q2 2026.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "year_num",
+          "description": "Calendar year, 2023-2026. 2023 and 2026 are half years in this window (Jul-Dec 2023, Jan-Jun 2026).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "is_weekend",
+          "description": "TRUE on Saturdays and Sundays.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "is_month_end",
+          "description": "TRUE on the last calendar day of each month. Despite the use case and SML describing it as the snapshot-date flag, it is FALSE on every snapshot date, because snapshots are dated the 1st of the month.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_line_of_business",
+      "description": "The bank's five lines of business and the bank segment each belongs to (Consumer Bank or Commercial Bank). fact_loan_facility_snapshot joins it directly on lob_id and dim_product joins it on lob_id; the other facts reach it through dim_product. Grain: one row per line of business (5 rows). Lets the whole bank be split into its consumer and commercial halves and into the five businesses. Also called: LOB.",
+      "columns": [
+        {
+          "name": "lob_id",
+          "description": "Surrogate key of the line of business, 1-5; joined from dim_product.lob_id and fact_loan_facility_snapshot.lob_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "lob_name",
+          "description": "Name of the line of business. Values: Retail Deposits = Consumer Bank line: branch deposit balances (fact_deposit_snapshot); Consumer Lending = Consumer Bank line: mortgage, home equity, auto and marine/RV loans (fact_loan_origination); Commercial Payments = Commercial Bank line: treasury-management and payments fees (fact_payment_transaction); Commercial Real Estate = Commercial Bank line: CRE construction, term and bridge facilities (fact_loan_facility_snapshot); Middle Market Lending = Commercial Bank line: C&I term, revolving and equipment finance facilities (fact_loan_facility_snapshot). Also called: LOB, business line.",
+          "terms": [
+            "Line of Business"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "segment",
+          "description": "Which half of the bank the line of business belongs to. Not the same as a customer segment. Values: Consumer Bank = Retail Deposits and Consumer Lending; Commercial Bank = Commercial Payments, Commercial Real Estate and Middle Market Lending. Also called: consumer vs commercial, bank side.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_market",
+      "description": "The 30 metro markets of the bank's 15-state footprint, each with its state and region. Branches belong to a market, and the deposit and consumer-loan facts also carry market_id directly (always equal to their branch's market). Grain: one row per metro market (30 rows). Geography for branch-based businesses: deposits by region and market, HELOC by state, auto loans by market.",
+      "columns": [
+        {
+          "name": "market_id",
+          "description": "Surrogate key of the metro market, 1-30; joined from dim_branch, fact_deposit_snapshot and fact_loan_origination.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "market_name",
+          "description": "Metro market name with state suffix, e.g. 'Cleveland OH'. Values: Buffalo NY = Metro market 1 in NY, Northeast region. Indirect auto hot market (story B4); Albany NY = Metro market 2 in NY, Northeast region; Rochester NY = Metro market 3 in NY, Northeast region; Pittsburgh PA = Metro market 4 in PA, Northeast region; Erie PA = Metro market 5 in PA, Northeast region; Hartford CT = Metro market 6 in CT, Northeast region; Stamford CT = Metro market 7 in CT, Northeast region; Boston MA = Metro market 8 in MA, Northeast region; Portland ME = Metro market 9 in ME, Northeast region; Burlington VT = Metro market 10 in VT, Northeast region; Cleveland OH = Metro market 11 in OH, Great Lakes region. Indirect auto hot market (story B4); Columbus OH = Metro market 12 in OH, Great Lakes region. Indirect auto hot market (story B4); Cincinnati OH = Metro market 13 in OH, Great Lakes region; Akron OH = Metro market 14 in OH, Great Lakes region; Detroit MI = Metro market 15 in MI, Great Lakes region. Indirect auto hot market (story B4); Ann Arbor MI = Metro market 16 in MI, Great Lakes region; Indianapolis IN = Metro market 17 in IN, Great Lakes region; Fort Wayne IN = Metro market 18 in IN, Great Lakes region; Denver CO = Metro market 19 in CO, Rocky Mountains region. Breakout deposit-growth market (story A3); Boulder CO = Metro market 20 in CO, Rocky Mountains region; Colorado Springs CO = Metro market 21 in CO, Rocky Mountains region; Salt Lake City UT = Metro market 22 in UT, Rocky Mountains region; Provo UT = Metro market 23 in UT, Rocky Mountains region; Boise ID = Metro market 24 in ID, Rocky Mountains region. Breakout deposit-growth market (story A3); Seattle WA = Metro market 25 in WA, Pacific region; Tacoma WA = Metro market 26 in WA, Pacific region; Spokane WA = Metro market 27 in WA, Pacific region; Portland OR = Metro market 28 in OR, Pacific region; Eugene OR = Metro market 29 in OR, Pacific region; Anchorage AK = Metro market 30 in AK, Pacific region. Also called: metro, MSA.",
+          "terms": [
+            "Market"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "state",
+          "description": "Two-letter US state code of the market. Values: AK = Alaska (Pacific); CO = Colorado (Rocky Mountains); CT = Connecticut (Northeast); ID = Idaho (Rocky Mountains); IN = Indiana (Great Lakes); MA = Massachusetts (Northeast); ME = Maine (Northeast); MI = Michigan (Great Lakes); NY = New York (Northeast); OH = Ohio (Great Lakes); OR = Oregon (Pacific); PA = Pennsylvania (Northeast); UT = Utah (Rocky Mountains); VT = Vermont (Northeast); WA = Washington (Pacific).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "region",
+          "description": "Footprint region of the market. Values: Great Lakes = OH, MI and IN: the bank's historical core, 34% of branches and customers by design; Northeast = NY, PA, CT, MA, ME and VT: 30% weight; Pacific = WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike (story A2); Rocky Mountains = CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1).",
+          "terms": [
+            "Region"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_branch",
+      "description": "The bank's 1,000 branches, each in one market, with the market's state and region copied onto the branch. Deposits and consumer loans join here on branch_id. Grain: one row per branch (1,000 rows). Branch-level deposit growth and attrition, and branch geography for consumer lending.",
+      "columns": [
+        {
+          "name": "branch_id",
+          "description": "Surrogate key of the branch, 1-1000; joined from fact_deposit_snapshot and fact_loan_origination.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "branch_name",
+          "description": "Generated branch name '<market> Branch #nn', numbered within its market, e.g. 'Denver CO Branch #23'. Unique. Example values (not complete): Boise ID Branch #01, Denver CO Branch #23, Akron OH Branch #01.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "branch_type",
+          "description": "Physical format of the branch, drawn 82/12/6 across the three types. Values: Financial Center = Full-service branch, 82% of branches (801); In-Store = Branch inside a retail store, 12% (132); Private Bank Office = Private banking office, 6% (67).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "market_id",
+          "description": "The metro market the branch belongs to; joins dim_market.market_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "state",
+          "description": "Two-letter state of the branch, copied from its market. Values: AK = Alaska (Pacific); CO = Colorado (Rocky Mountains); CT = Connecticut (Northeast); ID = Idaho (Rocky Mountains); IN = Indiana (Great Lakes); MA = Massachusetts (Northeast); ME = Maine (Northeast); MI = Michigan (Great Lakes); NY = New York (Northeast); OH = Ohio (Great Lakes); OR = Oregon (Pacific); PA = Pennsylvania (Northeast); UT = Utah (Rocky Mountains); VT = Vermont (Northeast); WA = Washington (Pacific).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "region",
+          "description": "Footprint region of the branch, copied from its market. Use it to put deposits and consumer loans in a region. Values: Great Lakes = OH, MI and IN: the bank's historical core, 34% of branches and customers by design; Northeast = NY, PA, CT, MA, ME and VT: 30% weight; Pacific = WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike (story A2); Rocky Mountains = CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1).",
+          "terms": [
+            "Region"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_product",
+      "description": "The conformed product catalog across all four lines of business: 4 deposit products, 6 consumer loan products, 8 payments products and 6 commercial lending products. Every fact joins it on product_id, which makes it the common path to line of business. Grain: one row per product (24 rows). Product and product-category analysis in every business, and the cross-LOB rollup by line of business.",
+      "columns": [
+        {
+          "name": "product_id",
+          "description": "Surrogate key of the product, 1-24; joined from every fact table.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "product_name",
+          "description": "Product name, exactly as stored; use these literals in filters. Values: Consumer Checking = Product 1: Checking category, Retail Deposits line of business; Consumer Savings = Product 2: Savings category, Retail Deposits line of business; Money Market Account = Product 3: Money Market category, Retail Deposits line of business; Certificate of Deposit = Product 4: CD category, Retail Deposits line of business; 30-Year Fixed Mortgage = Product 5: Mortgage category, Consumer Lending line of business; 15-Year Fixed Mortgage = Product 6: Mortgage category, Consumer Lending line of business; Home Equity Line (HELOC) = Product 7: Home Equity category, Consumer Lending line of business; Home Equity Loan = Product 8: Home Equity category, Consumer Lending line of business; Indirect Auto Loan = Product 9: Auto category, Consumer Lending line of business; Marine & RV Loan = Product 10: Specialty category, Consumer Lending line of business; Commercial Card = Product 11: Card category, Commercial Payments line of business; ACH Origination = Product 12: ACH category, Commercial Payments line of business; Domestic Wire = Product 13: Wire category, Commercial Payments line of business; Lockbox Services = Product 14: Receivables category, Commercial Payments line of business; Merchant Services = Product 15: Card category, Commercial Payments line of business; Real-Time Payments = Product 16: RTP category, Commercial Payments line of business; FX & Cross-Border = Product 17: FX category, Commercial Payments line of business; Liquidity & Sweep = Product 18: Liquidity category, Commercial Payments line of business; CRE Construction Loan = Product 19: CRE category, Commercial Real Estate line of business; CRE Term Loan = Product 20: CRE category, Commercial Real Estate line of business; CRE Bridge Loan = Product 21: CRE category, Commercial Real Estate line of business; C&I Term Loan = Product 22: C&I category, Middle Market Lending line of business; C&I Revolving Line = Product 23: C&I category, Middle Market Lending line of business; Equipment Finance = Product 24: Equipment category, Middle Market Lending line of business.",
+          "terms": [
+            "Home Equity Line of Credit",
+            "Indirect Auto Loan"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "product_category",
+          "description": "Product family within a line of business (18 values). Values: Checking = Retail deposit checking (product 1); Savings = Retail deposit savings (product 2); Money Market = Retail deposit money market (product 3); CD = Certificate of deposit (product 4); Mortgage = 30- and 15-year fixed first mortgages; Home Equity = HELOC and closed-end home equity loan; Auto = Indirect auto loans booked through dealers; Specialty = Marine and RV loans; Card = Commercial card and merchant services; ACH = ACH origination; Wire = Domestic wire; Receivables = Lockbox services; RTP = Real-time payments; FX = FX and cross-border payments; Liquidity = Liquidity and sweep services; CRE = Commercial real estate construction, term and bridge loans; C&I = Commercial and industrial term loans and revolving lines; Equipment = Equipment finance.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "line_of_business",
+          "description": "Name of the line of business that sells the product; same values as dim_line_of_business.lob_name. Values: Retail Deposits = Consumer Bank line: branch deposit balances (fact_deposit_snapshot); Consumer Lending = Consumer Bank line: mortgage, home equity, auto and marine/RV loans (fact_loan_origination); Commercial Payments = Commercial Bank line: treasury-management and payments fees (fact_payment_transaction); Commercial Real Estate = Commercial Bank line: CRE construction, term and bridge facilities (fact_loan_facility_snapshot); Middle Market Lending = Commercial Bank line: C&I term, revolving and equipment finance facilities (fact_loan_facility_snapshot).",
+          "terms": [
+            "Line of Business"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "lob_id",
+          "description": "Line of business of the product; joins dim_line_of_business.lob_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_risk_rating",
+      "description": "The commercial credit rating scale: five grades, their regulatory class and whether the grade counts as non-performing. Only fact_loan_facility_snapshot uses it. Grain: one row per risk-rating grade (5 rows). Credit-quality mix and non-performing analysis of the commercial loan book.",
+      "columns": [
+        {
+          "name": "risk_rating_id",
+          "description": "Surrogate key of the grade, 1-5 from strongest to weakest; joined from fact_loan_facility_snapshot.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "rating_grade",
+          "description": "Internal risk grade of a commercial facility, strongest to weakest. Values: 1-3 Strong = Grades 1-3, Pass; 34% of facilities at booking; 4-6 Acceptable = Grades 4-6, Pass; 52% at booking; 7 Special Mention = Grade 7, Criticized; 9% at booking. Story D1 facilities pass through it in 2026-01..03; 8 Substandard = Grade 8, Classified, non-performing; 4% at booking. Story D1 facilities land here from 2026-04; 9 Doubtful = Grade 9, Classified, non-performing; 1% at booking.",
+          "terms": [
+            "Risk Rating"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "regulatory_class",
+          "description": "Regulatory bucket of the grade. Values: Pass = Grades 1-6; Criticized = Grade 7 Special Mention; Classified = Grades 8 Substandard and 9 Doubtful.",
+          "terms": [
+            "Regulatory Class"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "is_nonperforming",
+          "description": "TRUE for Substandard and Doubtful; the facility fact copies it onto each row.",
+          "terms": [
+            "Non-performing Loan"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    },
+    {
+      "name": "dim_customer",
+      "description": "Every customer of the bank: 50,000 consumer households (ids 1-50000) and 8,000 commercial clients (ids 50001-58000), with segment, industry vertical, revenue band and home region. Consumer loans join it on the borrower; commercial payments and facilities join it on the client. Deposits do not carry a customer. Grain: one row per customer (58,000 rows: 50,000 consumer, 8,000 commercial). Customer segment and industry analysis for consumer lending, treasury management and commercial credit, and the region axis for the commercial facts.",
+      "columns": [
+        {
+          "name": "customer_id",
+          "description": "Surrogate key of the customer; 1-50000 are consumers, 50001-58000 commercial clients. Joined from fact_loan_origination, fact_payment_transaction and fact_loan_facility_snapshot.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "customer_key",
+          "description": "Business customer number, 'CONS-nnnnnnn' for consumers and 'COMM-nnnnnnn' for commercial clients, zero-padded customer_id. Example values (not complete): CONS-0000001, COMM-0050001. Also called: account number, CIF.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "customer_name",
+          "description": "Generated customer label: '<segment> Household nnnnn' for consumers and '<vertical> <suffix> nnnnn' for commercial clients (e.g. 'Healthcare Partners 00182'). Synthetic, not a real person or company. Example values (not complete): Mass Market Household 00001, Technology Group 05845, Healthcare Partners 00182. Also called: client, client name.",
+          "terms": [],
+          "pii": "direct",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "customer_type",
+          "description": "Whether the customer is a consumer household or a commercial client. Values: Consumer = Retail household (50,000); borrows consumer loans; Commercial = Business client (8,000); uses payments and CRE / middle-market facilities.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "segment",
+          "description": "Customer segment; consumer and commercial customers use different segment lists in the same column. Values: Mass Market = Consumer, 60% of consumers; Mass Affluent = Consumer, 28%; Private / HNW = Consumer private-banking / high-net-worth, 5%; Small Business = Consumer-side small business, 7%; Middle Market = Commercial, 60% of commercial clients; Corporate = Commercial, 28%; Institutional = Commercial, 12%.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "industry_vertical",
+          "description": "Industry coverage vertical of a commercial client; N/A for consumers. Values: Healthcare = Commercial vertical, 19% of commercial customers; over-indexes on payments fee revenue (x1.7, story C1); Technology = Commercial vertical, 16% of commercial customers; over-indexes on payments fee revenue (x1.6, story C1); Industrial = Commercial vertical, 18% of commercial customers; Real Estate = Commercial vertical, 17% of commercial customers; its CRE Term and Bridge loans migrate to non-performing in 2026 (story D1); Energy = Commercial vertical, 10% of commercial customers; Public Sector = Commercial vertical, 11% of commercial customers; Consumer = Commercial vertical for consumer-goods companies, 9% of commercial customers. Not the same as customer_type Consumer; N/A = Not applicable: every consumer customer (customer_type Consumer) carries N/A. Also called: sector, industry.",
+          "terms": [
+            "Industry Vertical"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "revenue_band",
+          "description": "Annual revenue band of a commercial client; N/A for consumers. Uses en dashes in the stored text, e.g. '$10M–$50M'. Values: $10M–$50M = 46% of commercial clients; $50M–$250M = 34%; $250M–$1B = 15%; >$1B = 5%; N/A = Consumer customers.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "region",
+          "description": "Home region of the customer. The region axis for commercial payments and facilities; for consumer borrowers it equals the booking branch's region. Values: Great Lakes = OH, MI and IN: the bank's historical core, 34% of branches and customers by design; Northeast = NY, PA, CT, MA, ME and VT: 30% weight; Pacific = WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike (story A2); Rocky Mountains = CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1).",
+          "terms": [
+            "Region"
+          ],
+          "pii": "indirect",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "state",
+          "description": "Two-letter home state of the customer, within its region. Values: AK = Alaska (Pacific); CO = Colorado (Rocky Mountains); CT = Connecticut (Northeast); ID = Idaho (Rocky Mountains); IN = Indiana (Great Lakes); MA = Massachusetts (Northeast); ME = Maine (Northeast); MI = Michigan (Great Lakes); NY = New York (Northeast); OH = Ohio (Great Lakes); OR = Oregon (Pacific); PA = Pennsylvania (Northeast); UT = Utah (Rocky Mountains); VT = Vermont (Northeast); WA = Washington (Pacific).",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "acquisition_date",
+          "description": "Date the customer relationship began. Consumers span about 8 years and commercial clients about 12 years before the window end; payments activity starts at the later of this date and 2023-07-01. Also called: customer since, onboarding date.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        }
+      ]
+    },
+    {
+      "name": "fact_deposit_snapshot",
+      "description": "Monthly snapshot of retail deposits: for each branch, deposit product (checking, savings, money market, CD) and customer segment, the month's closing balance, average daily balance and open accounts, plus the accounts opened, accounts closed and interest expense during the month. 36 snapshots from 2023-07-01 to 2026-06-01, 409,788 rows; the June 2026 book is $117.5B in 15.2M accounts. Balances and account counts are semi-additive; flows are additive. Grain: one row per branch x deposit product x customer segment x month (snapshot dated the 1st). Deposit growth by region and branch, deposit mix by product and segment, and attrition: the Retail Deposits line of business (stories A1, A2, A3). Also called: deposits, deposit balances, retail deposits.",
+      "columns": [
+        {
+          "name": "deposit_snapshot_id",
+          "description": "Surrogate row number of the snapshot row, 1-409788; no business meaning.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "snapshot_date",
+          "description": "Month of the snapshot, stored as the 1st of the month (2023-07-01 .. 2026-06-01, 36 values) even though balances are month-end; joins dim_date.date_id. 2026-06-01 is the current snapshot.",
+          "terms": [
+            "Snapshot Balance"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "branch_id",
+          "description": "Branch holding the deposits; joins dim_branch.branch_id. All 1,000 branches appear.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "market_id",
+          "description": "Market of the branch, denormalized onto the fact; joins dim_market.market_id and always equals dim_branch.market_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "product_id",
+          "description": "Deposit product; joins dim_product.product_id. Only products 1-4 (Consumer Checking, Consumer Savings, Money Market Account, Certificate of Deposit) occur.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "customer_segment",
+          "description": "Customer segment of the deposits in this row, a degenerate dimension on the fact (no customer key). Not every branch x product carries every segment (presence 100/90/40/55%). Values: Mass Market = Mass-market retail households; Pacific Mass Market carries the attrition spike from 2026-03 (story A2); Mass Affluent = Mass-affluent households; Private / HNW = Private banking and high-net-worth clients; ~4.2x the per-account balance of Mass Affluent; Small Business = Small-business deposit customers served through branches.",
+          "terms": [
+            "Deposit Mix"
+          ],
+          "pii": "indirect",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "eom_balance",
+          "description": "Deposit balance at the close of the snapshot month for this branch x product x segment, in USD. Semi-additive: sum across branches, products and segments for one snapshot_date, never across months. Aggregation: sum (semi-additive). Unit: USD. Also called: deposits, deposit balance, ending balance. Derivation: Starting balance (category base x branch size x segment weight x U(0.75,1.25)) compounded monthly at 5%/yr x region multiplier (Rocky Mountains 2.6x) x 3.4 in Denver CO and Boise ID; Pacific Mass Market loses an extra 4.5% a month from 2026-03; x U(0.985,1.015) noise.",
+          "terms": [
+            "Deposit Balance",
+            "Snapshot Balance"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "avg_daily_balance",
+          "description": "Average of the daily balances during the snapshot month, in USD; 0.2-3.5% below the modeled balance. Semi-additive like eom_balance. Aggregation: sum (semi-additive). Unit: USD. Also called: ADB. Derivation: Modeled balance x U(0.965, 0.998).",
+          "terms": [
+            "Average Daily Balance"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "account_count",
+          "description": "Open deposit accounts at the snapshot. Semi-additive: sum across branches, products and segments for one snapshot only. Aggregation: sum (semi-additive). Unit: accounts. Also called: accounts, open accounts. Derivation: Modeled balance / average account balance (category base x segment multiplier), at least 1.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "accounts_opened",
+          "description": "Deposit accounts opened during the snapshot month. Additive flow: sum over any period. Aggregation: sum (additive). Unit: accounts. Also called: new accounts, openings. Derivation: account_count x (monthly growth rate + 0.8% base churn), rounded.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "accounts_closed",
+          "description": "Deposit accounts closed during the snapshot month (attrition). Additive flow. Pacific Mass Market closes 4.3% of its accounts a month from 2026-03 versus 0.8% elsewhere. Aggregation: sum (additive). Unit: accounts. Also called: closures, attrition, churned accounts. Derivation: account_count x 0.8% base churn, plus account_count x 3.5% in the Pacific / Mass Market hotspot from 2026-03-01.",
+          "terms": [
+            "Deposit Attrition"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "interest_expense_mtd",
+          "description": "Interest the bank paid on these deposits for the snapshot month, in USD. The 'mtd' suffix means the full month: each row is one month's expense, additive over periods. Aggregation: sum (additive). Unit: USD. Also called: deposit interest expense, interest paid. Derivation: eom_balance x product APY / 12 (checking 0.1%, savings 2.0%, money market 3.2%, CD 4.5%).",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        }
+      ]
+    },
+    {
+      "name": "fact_loan_origination",
+      "description": "Every consumer loan the bank booked between 2023-07-01 and 2026-06-30 (200,000 loans, $27.0B originated): mortgages, home equity lines and loans, indirect auto and marine/RV. Each row carries the original terms (amount, rate, term, FICO band, LTV), the booking branch and market, the borrower, and its state as of June 2026 (current balance, delinquency bucket, days past due). loan_amount is additive; current_balance is an as-of balance that is additive across loans. Grain: one row per consumer loan booked. Consumer Lending: origination volume, loan size and pricing, and credit performance by vintage, product and geography (stories B1-B4). Also called: consumer loans, originations, loan book.",
+      "columns": [
+        {
+          "name": "loan_id",
+          "description": "Surrogate key of the loan, 1-200000, numbered by product block. Also called: loan number.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "origination_date",
+          "description": "Date the loan was booked (any day 2023-07-01 .. 2026-06-30); joins dim_date.date_id. Also called: booking date, funded date.",
+          "terms": [
+            "Loan Origination"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "customer_id",
+          "description": "Borrower; joins dim_customer.customer_id. Always a consumer customer (1-50000) from the booking branch's region; 48,187 distinct borrowers.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "branch_id",
+          "description": "Branch that booked the loan; joins dim_branch.branch_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "market_id",
+          "description": "Market of the booking branch, denormalized; joins dim_market.market_id and always equals dim_branch.market_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "product_id",
+          "description": "Loan product; joins dim_product.product_id. Only products 5-10 (consumer lending) occur.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "loan_amount",
+          "description": "Original principal of the loan in USD. Additive: sum for originated volume over any period. Aggregation: sum (additive). Unit: USD. Also called: originated amount, principal, loan size. Derivation: Lognormal around the product mean (30-yr $285K, 15-yr $240K, HELOC $78K, HE loan $46K, auto $32K, marine/RV $61K).",
+          "terms": [
+            "Loan Origination"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "current_balance",
+          "description": "Outstanding principal as of June 2026, in USD. Additive across loans, but a single as-of value per loan: there is no balance history, so do not filter it by month expecting historical balances. Aggregation: sum (additive). Unit: USD. Also called: outstanding balance, unpaid principal balance, UPB. Derivation: loan_amount x (1 - min(0.8, 0.5 x age_months / term_months)): a simple amortization proxy.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "interest_rate_pct",
+          "description": "Note rate in percentage points (6.39 = 6.39%). Average it (simple average across loans, as the model does); never sum. Aggregation: avg (non-additive). Unit: pct. Also called: rate, note rate, APR. Derivation: Product mean rate + 0.0018 per month since 2023-07 + N(0, 0.35), clipped to 2-18.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "term_months",
+          "description": "Contractual term in months, fixed by product. Unit: months. Values: 72 = Indirect auto; 120 = HELOC, home equity loan, marine & RV; 180 = 15-year fixed mortgage; 360 = 30-year fixed mortgage.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "fico_band",
+          "description": "Borrower credit-score band at origination. Drawn independently of delinquency in this data. Values: 760+ = 30% of loans; 720-759 = 28%; 680-719 = 22%; 640-679 = 14%; <640 = 6%.",
+          "terms": [
+            "FICO Band"
+          ],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "ltv",
+          "description": "Loan-to-value at origination as a fraction (0.72 = 72%). Average it, never sum. Aggregation: avg (non-additive). Unit: ratio. Also called: LTV. Derivation: N(0.72, 0.12) clipped to 0.25-0.97 for every product, including unsecured-style auto.",
+          "terms": [
+            "Loan-to-Value"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "vintage",
+          "description": "Origination year-month 'YYYY-MM' (36 values), the cohort used for vintage delinquency analysis. 2024-01..2024-06 is the planted bad vintage. Example values (not complete): 2023-07, 2024-04, 2026-06. Also called: cohort, origination month. Derivation: Formatted from origination_date.",
+          "terms": [
+            "Loan Vintage"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "delinquency_status",
+          "description": "Delinquency bucket as of June 2026. Values: Current = Not past due (186,015 loans); 30 DPD = 30-59 days past due (6,082); 60 DPD = 60-89 days past due (3,364); 90+ DPD = 90 or more days past due (4,539). Derivation: Random draw against product base probabilities (auto highest), x2.6 for 2024-H1 vintages; loans with current_balance <= 20% of amount + 1 forced to Current.",
+          "terms": [
+            "Delinquency"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "days_past_due",
+          "description": "Days past due as of June 2026: 0 when Current, 30-59, 60-89 or 90-150 by bucket. Average or bucket it; summing has no meaning. Aggregation: avg (non-additive). Unit: days. Also called: DPD.",
+          "terms": [
+            "Delinquency"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        }
+      ]
+    },
+    {
+      "name": "fact_payment_transaction",
+      "description": "Monthly commercial payments activity: for each commercial client and each payments product it uses, the month's transaction count, dollar volume and fee revenue. 538,223 rows for 5,963 active clients over 36 months; $1.87B fee revenue on $5.69T volume. All measures are additive flows. Despite the table name, rows are monthly aggregates, not individual transactions. Grain: one row per commercial client x payments product x month. Commercial Payments / treasury management: fee revenue and growth by product, industry vertical and client (stories C1-C4). Also called: payments, treasury management, TM activity.",
+      "columns": [
+        {
+          "name": "payment_id",
+          "description": "Surrogate row number, 1-538223; one per client x product x month, not per transaction.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "activity_month",
+          "description": "Month of activity, stored as the 1st of the month (2023-07-01 .. 2026-06-01); joins dim_date.date_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "customer_id",
+          "description": "Commercial client; joins dim_customer.customer_id (50001-58000). The only geography path for payments is the client's region and state.",
+          "terms": [
+            "Active Payments Client"
+          ],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "product_id",
+          "description": "Payments product; joins dim_product.product_id. Only products 11-18 occur.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "transaction_count",
+          "description": "Number of payment transactions in the month. Additive. Aggregation: sum (additive). Unit: transactions. Also called: transactions, items. Derivation: Product base monthly transactions x client scale (lognormal) x vertical multiplier x 9 for marquee clients x U(0.6,1.4), grown monthly at the product rate with seasonality and U(0.9,1.1) noise.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "payment_volume_usd",
+          "description": "Dollar value of the month's transactions in USD. Additive. Aggregation: sum (additive). Unit: USD. Also called: volume, dollar volume. Derivation: transactions x product average ticket (card $320 ... liquidity & sweep $250,000).",
+          "terms": [
+            "Payment Volume"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "fee_revenue_usd",
+          "description": "Fees earned on the month's transactions in USD. Additive: sum over any period. Aggregation: sum (additive). Unit: USD. Also called: fees, fee income, payments revenue, TM revenue. Derivation: transactions x product fee per transaction (ACH $0.18 ... liquidity & sweep $120); product growth from 3%/yr (lockbox) to 34%/yr (RTP).",
+          "terms": [
+            "Treasury Management Fee Revenue"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        }
+      ]
+    },
+    {
+      "name": "fact_loan_facility_snapshot",
+      "description": "Monthly snapshot of the bank's 8,000 commercial real estate and middle-market (C&I, equipment) loan facilities from booking to 2026-06-01: commitment, outstanding and undrawn balances, the month's interest income, the facility's net interest margin in basis points, and its risk rating with a non-performing flag. 244,072 rows; June 2026 commitments $91.4B and outstandings $69.4B. Balances are semi-additive, interest income is additive and nim_bps is a ratio. Grain: one row per CRE / middle-market facility x month (snapshot dated the 1st). CRE + Middle Market: commitments and outstandings by sector and region, credit-quality mix, non-performing trends and margin by product (stories D1, D2). Also called: commercial loans, CRE, C&I, facilities, loan facilities.",
+      "columns": [
+        {
+          "name": "facility_snapshot_id",
+          "description": "Surrogate row number, 1-244072.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "snapshot_date",
+          "description": "Month of the snapshot, stored as the 1st (2023-07-01 .. 2026-06-01); joins dim_date.date_id. 2026-06-01 is current.",
+          "terms": [
+            "Snapshot Balance"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "facility_id",
+          "description": "Degenerate key of the loan facility, 1-8000; constant across its monthly rows. Count distinct for facility counts; all 8,000 exist at 2026-06-01. Also called: facility, loan number, deal.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "customer_id",
+          "description": "Commercial borrower; joins dim_customer.customer_id (5,026 distinct clients). The region and industry axis for this fact.",
+          "terms": [],
+          "pii": "indirect",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "product_id",
+          "description": "Facility product; joins dim_product.product_id. Only products 19-24 occur.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "lob_id",
+          "description": "Line of business of the facility, 4 = Commercial Real Estate or 5 = Middle Market Lending; joins dim_line_of_business.lob_id and always matches dim_product.lob_id.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "risk_rating_id",
+          "description": "Risk grade of the facility at the snapshot; joins dim_risk_rating.risk_rating_id.",
+          "terms": [
+            "Risk Rating"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        },
+        {
+          "name": "commitment_amount",
+          "description": "Committed facility limit in USD, constant over the facility's life. Semi-additive: sum across facilities for one snapshot only. Aggregation: sum (semi-additive). Unit: USD. Also called: commitments, limit. Derivation: Lognormal around the product mean (construction $18M ... equipment $3.2M).",
+          "terms": [
+            "Commitment"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "outstanding_balance",
+          "description": "Drawn balance at the snapshot in USD. Semi-additive: sum across facilities for one snapshot only. Aggregation: sum (semi-additive). Unit: USD. Also called: outstandings, drawn, exposure. Derivation: commitment x utilization (product mean, e.g. CRE term 94%, revolver 45%; construction ramps over 12 months) + N(0, 0.02) monthly noise.",
+          "terms": [
+            "Outstanding Balance"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "undrawn_amount",
+          "description": "Commitment minus outstanding, floored at 0, in USD. Semi-additive. Aggregation: sum (semi-additive). Unit: USD. Also called: unused commitment, availability. Derivation: max(0, commitment_amount - outstanding_balance).",
+          "terms": [
+            "Undrawn Amount"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "interest_income_mtd",
+          "description": "Interest earned on the facility for the snapshot month in USD; each row is one full month, additive over periods. Aggregation: sum (additive). Unit: USD. Also called: interest income, loan interest. Derivation: outstanding_balance x facility yield / 12.",
+          "terms": [],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "nim_bps",
+          "description": "Facility yield minus the 4.1% cost of funds, in basis points; fixed for the facility's life. Average it (unweighted across facility rows, as the model does); never sum. Aggregation: avg (non-additive). Unit: bps. Also called: NIM, margin, spread. Derivation: (yield - 0.041) x 10000, yield ~ N(product yield, 0.006): bridge 9.5%, construction 8.2%, revolver 7.8%, C&I term 7.2%, equipment 7.0%, CRE term 6.8%.",
+          "terms": [
+            "Net Interest Margin"
+          ],
+          "pii": "none",
+          "sensitivity": "confidential"
+        },
+        {
+          "name": "is_nonperforming",
+          "description": "TRUE when the facility's grade at the snapshot is Substandard or Doubtful; equals dim_risk_rating.is_nonperforming for its risk_rating_id. Also called: NPL flag.",
+          "terms": [
+            "Non-performing Loan"
+          ],
+          "pii": "none",
+          "sensitivity": "internal"
+        }
+      ]
+    }
+  ]
+}
