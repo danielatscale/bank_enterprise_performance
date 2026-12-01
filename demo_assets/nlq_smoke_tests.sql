@@ -51,7 +51,7 @@ FROM q
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_branch` b USING (branch_id)
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_market` m USING (market_id)
 GROUP BY b.branch_name, b.market_id, m.market_name, m.region
-ORDER BY qoq_growth_pct DESC
+ORDER BY qoq_growth_pct DESC, b.branch_name  -- tie-breaker: same rows on every platform
 LIMIT 20;
 
 -- ============================================================
@@ -80,7 +80,7 @@ FROM `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.fact_deposit_snapshot` s
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_branch` b USING (branch_id)
 WHERE s.snapshot_date >= DATE '2026-04-01'
 GROUP BY b.region, s.customer_segment
-ORDER BY accounts_closed_last_qtr DESC
+ORDER BY accounts_closed_last_qtr DESC, b.region, s.customer_segment
 LIMIT 10;
 
 -- ============================================================
@@ -147,7 +147,7 @@ JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_product` p USING (produ
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_market`  m USING (market_id)
 WHERE p.product_name = 'Indirect Auto Loan'
 GROUP BY m.market_name, m.state
-ORDER BY auto_loans DESC
+ORDER BY auto_loans DESC, m.market_name, m.state
 LIMIT 10;
 
 -- ============================================================
@@ -166,7 +166,7 @@ JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_customer` c USING (cust
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_product`  p USING (product_id)
 WHERE t.activity_month >= DATE '2026-01-01'
 GROUP BY c.industry_vertical, p.product_name
-ORDER BY fee_revenue_musd DESC
+ORDER BY fee_revenue_musd DESC, c.industry_vertical, p.product_name
 LIMIT 25;
 
 -- C1 check: the vertical and product totals the C1 story quotes (the query above is capped at 25 rows).
@@ -236,7 +236,7 @@ FROM `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.fact_payment_transaction` t
 JOIN `atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE.dim_customer` c USING (customer_id)
 WHERE t.activity_month >= DATE '2026-04-01'
 GROUP BY c.customer_name, c.industry_vertical, c.segment
-ORDER BY fee_revenue_musd DESC
+ORDER BY SUM(t.fee_revenue_usd) DESC, c.customer_name  -- unrounded value + name: no ties at the LIMIT
 LIMIT 15;
 
 -- ============================================================
