@@ -32,7 +32,7 @@ bundle:
   personas: [Bank Executive, Consumer Bank Leader, Retail Deposits Manager, Consumer Lending Manager, Treasury Management
       Leader, Commercial Credit Officer, Finance / FP&A Analyst]
   warehouse: bigquery
-  warehouses: [bigquery]
+  warehouses: [snowflake, bigquery, databricks]
   target: {project: atscale-sales-demo, dataset: BANK_ENTERPRISE_PERFORMANCE}
   currency: USD
   window: {start: '2023-07-01', end: '2026-06-30', grain: month, current_period: '2026-06-01'}
