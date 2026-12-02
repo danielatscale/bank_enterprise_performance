@@ -1,0 +1,4120 @@
+# metadata/catalog.yaml: bank_enterprise_performance (spec bundle-metadata/v1)
+# Backfilled 2026-11-26 (skill 1.7.0) from the bundle's CSVs, bigquery/02_ddl.sql, generator code
+# (data/_config.py, _dims.py, _facts.py), use_case.md, data_profile.yaml, erd.mmd, nlq_smoke_tests.sql
+# (run locally with duckdb) and the AtScale SML repo. Story numbers are real seed-42 results.
+# Source of truth for every rendered metadata target; render with scripts/emit_metadata.py.
+spec: bundle-metadata/v1
+bundle:
+  slug: bank_enterprise_performance
+  title: Bank Enterprise Performance
+  domain: Banking
+  subdomain: Retail and Commercial Bank Enterprise Performance
+  summary: >-
+    Synthetic enterprise-performance data for a fictional US regional bank with a consumer bank and a commercial
+    bank. Four line-of-business fact tables (retail deposits as a monthly branch snapshot, consumer loan originations
+    with as-of delinquency, commercial payments fees by client and month, and CRE / middle market loan facilities
+    as a monthly snapshot) share seven conformed dimensions: date, line of business, market, branch, product, customer
+    and risk rating. The window is 36 months, 2023-07-01 to 2026-06-30, with the latest snapshot in June 2026. It
+    answers deposit balances, growth, mix and attrition by region, branch, product and segment; consumer originations,
+    loan size, rate and delinquency by vintage, state and market; payments fee revenue and growth by product, industry
+    vertical and client; commercial commitments, outstandings, credit-quality mix, non-performing balances and net
+    interest margin; and cross-line-of-business rollups by region. Thirteen stories are planted in the data and
+    documented below with their real numbers. The primary copy lives in BigQuery (atscale-sales-demo.BANK_ENTERPRISE_PERFORMANCE);
+    the same tables are also loaded in Snowflake as BANK_ENTERPRISE_PERFORMANCE_DEMO.BANK_ENTERPRISE_PERFORMANCE
+    (schema checked 2026-11-28).
+  business_context: >-
+    Bank executives and line-of-business leaders historically get deposits, consumer lending, treasury management
+    and commercial credit from four separate reporting silos with four sets of definitions. A governed semantic
+    layer over one constellation schema lets them ask any one area a question and roll the whole bank up along the
+    same axes (region, product, line of business, customer). The traps are the same ones real bank data has: balances
+    are month-end snapshots that must not be summed across months, net interest margin is a ratio, and delinquency
+    is an as-of state rather than a history.
+  personas: [Bank Executive, Consumer Bank Leader, Retail Deposits Manager, Consumer Lending Manager, Treasury Management
+      Leader, Commercial Credit Officer, Finance / FP&A Analyst]
+  warehouse: bigquery
+  warehouses: [snowflake, bigquery, databricks]
+  target: {project: atscale-sales-demo, dataset: BANK_ENTERPRISE_PERFORMANCE}
+  currency: USD
+  window: {start: '2023-07-01', end: '2026-06-30', grain: month, current_period: '2026-06-01'}
+  generator_seed: 42
+  data_tier: 3
+  synthetic: true
+  reusable: true
+  generated_at: '2026-11-26'
+  skill_version: 1.7.0
+  tags: [demo, synthetic, bigquery, snowflake, banking, constellation-schema, semi-additive, atscale-sml, backfill]
+agent_context:
+  current_period: '2026-06-01'
+  default_time_column: fact_deposit_snapshot.snapshot_date
+  instructions:
+  - Resolve 'now', 'current', 'this month', 'this quarter', 'YTD' and 'last 12 months' against June 2026, the last
+    month of data, not today's date. This month = 2026-06; this quarter = 2026-Q2 (Apr-Jun); last quarter = 2026-Q1;
+    YTD = 2026-01 through 2026-06; last 12 months = 2025-07 through 2026-06.
+  - 'Monthly rows (deposit and facility snapshots, payments activity) are dated the first day of the month: the
+    June 2026 snapshot is snapshot_date = DATE ''2026-06-01''. Filter or group on that date or on dim_date.year_month;
+    never on dim_date.is_month_end.'
+  - 'Balances on the snapshot facts are semi-additive: eom_balance, avg_daily_balance and account_count (fact_deposit_snapshot)
+    and commitment_amount, outstanding_balance and undrawn_amount (fact_loan_facility_snapshot). Sum them across
+    branches, products, segments or facilities for one snapshot_date; for a period, take the last snapshot in it.
+    Never sum them across snapshot dates.'
+  - 'accounts_opened, accounts_closed, interest_expense_mtd, interest_income_mtd, transaction_count, payment_volume_usd,
+    fee_revenue_usd and loan_amount are additive flows: sum them over any period.'
+  - 'Net interest margin (nim_bps) is a ratio in basis points: average it (AVG(nim_bps)), never sum it. The governed
+    metric is the unweighted average across facility snapshot rows.'
+  - 'Consumer-loan delinquency_status, days_past_due and current_balance are one as-of-June-2026 state per loan.
+    Rates are count ratios: any-DPD rate = loans not ''Current'' / all loans. Slice them by vintage, product or
+    geography, not by month as if they were a history.'
+  - 'Commercial payments and commercial facilities have no branch: put them in a region with dim_customer.region.
+    Deposits have no customer: put them in a region with dim_branch.region (or dim_market.region). Consumer loans
+    can use either; they agree.'
+  - For cross-line-of-business questions, compute each fact separately at the same snapshot and region, then combine;
+    never join two fact tables to each other.
+  - Roll facts to line of business with dim_product.line_of_business (every fact has product_id). Only fact_loan_facility_snapshot
+    also carries lob_id.
+  - fact_deposit_snapshot.customer_segment is a degenerate column on the deposit fact and is not linked to dim_customer.
+    dim_customer.segment mixes consumer segments (Mass Market, Mass Affluent, Private / HNW, Small Business) and
+    commercial segments (Middle Market, Corporate, Institutional); filter customer_type when one side is meant.
+  - '''Year-over-year growth'' for payments fee revenue means the last 12 months (2025-07..2026-06) over the prior
+    12 months (2024-07..2025-06), +16.8%, unless the user names calendar periods. For product growth rankings the
+    bundle compares the last 12 months with the first 12 months of the window.'
+  - Use dim_product.product_name literals exactly as stored, e.g. 'Home Equity Line (HELOC)', 'Indirect Auto Loan',
+    'Real-Time Payments'.
+  - All names, balances and clients are synthetic; customer_name values such as 'Healthcare Partners 00182' are
+    generated labels.
+  pitfalls:
+  - Summing eom_balance over every snapshot_date returns about $3.76T, 32x the true $117.5B June 2026 deposit book.
+    Filter to one snapshot_date (2026-06-01 for 'current').
+  - dim_date.is_month_end is FALSE on every snapshot date, because snapshots are dated the 1st of the month even
+    though the columns are called end-of-month. Filtering is_month_end = TRUE returns no deposit or facility rows;
+    filter snapshot_date or dim_date.year_month instead.
+  - fact_payment_transaction has no branch_id or market_id, so joining it to dim_branch or dim_market is impossible
+    or produces a cross join. Use dim_customer.region and dim_customer.state for payments geography.
+  - Filtering fact_loan_origination to recent origination dates and reading delinquency gives the delinquency of
+    new loans, not of the portfolio. Portfolio delinquency is all loans, sliced by vintage or product.
+  - Averaging per-loan delinquency flags by month of origination looks like a time trend but is a vintage view as
+    of June 2026. Label it by vintage.
+  - The story D1 figure of ~21% applies to Real Estate-vertical CRE Term and Bridge loans (20.5% non-performing
+    in June 2026). Including CRE Construction loans gives 15.2%; quote the scope with the number.
+  - use_case.md describes story C3 as ~15% fee growth from the first 12 months to the last 12 months, but that comparison
+    is +36.5% (two years apart). The ~15% figure matches year-over-year growth (+16.8%); say which comparison is
+    used.
+  - Joining fact_deposit_snapshot to dim_customer on any column is wrong because the deposit fact has no customer
+    key. Use fact_deposit_snapshot.customer_segment for segment questions on deposits.
+glossary:
+- term: Deposit Balance
+  definition: >-
+    Money customers hold in checking, savings, money market and CD accounts at the bank, measured at the month-end
+    snapshot. June 2026 total: $117.5B across 15.2M accounts.
+  business_rules: >-
+    Semi-additive: sum across branches, products and segments for one snapshot; never across months.
+  synonyms: [deposits, EOM balance, end-of-month balance, deposit book, total deposits]
+  related_terms: [Average Daily Balance, Snapshot Balance, Deposit Mix]
+  columns: [fact_deposit_snapshot.eom_balance]
+  metrics: [eom_balance, eom_balance_prior_year, eom_balance_yoy_growth_pct]
+- term: Average Daily Balance
+  abbreviation: ADB
+  definition: >-
+    The average of a deposit position's daily balances over the snapshot month, as opposed to its closing balance.
+  business_rules: >-
+    Semi-additive like the closing balance: one snapshot at a time.
+  synonyms: [ADB, average balance]
+  related_terms: [Deposit Balance]
+  columns: [fact_deposit_snapshot.avg_daily_balance]
+  metrics: [average_daily_balance]
+- term: Snapshot Balance
+  definition: >-
+    A balance recorded once a month as of the snapshot date. Deposits and commercial facilities are stored this
+    way; a snapshot row restates the balance rather than adding to it.
+  business_rules: >-
+    Read as of one snapshot_date (the 1st of each month; 2026-06-01 is current). For a quarter or year, take its
+    last snapshot.
+  synonyms: [semi-additive balance, point-in-time balance, month-end snapshot]
+  related_terms: [Deposit Balance, Outstanding Balance]
+  columns: [fact_deposit_snapshot.snapshot_date, fact_loan_facility_snapshot.snapshot_date]
+  metrics: [eom_balance, outstanding_balance, commitment_amount]
+- term: Deposit Mix
+  definition: >-
+    The share of total deposit balances held by each customer segment, product or region at one snapshot.
+  business_rules: >-
+    June 2026 by segment: Mass Market 43.7%, Mass Affluent 30.7%, Private / HNW 17.7%, Small Business 7.9%.
+  synonyms: [deposit composition, deposit mix by segment]
+  related_terms: [Deposit Balance]
+  columns: [fact_deposit_snapshot.customer_segment, fact_deposit_snapshot.eom_balance]
+  metrics: [deposit_mix_share_pct]
+- term: Deposit Attrition
+  definition: >-
+    Deposit accounts closed in a month, and the balance run-off that goes with them. The closure rate is accounts
+    closed divided by open accounts.
+  synonyms: [attrition, account closures, runoff, churn]
+  related_terms: [Deposit Balance]
+  columns: [fact_deposit_snapshot.accounts_closed, fact_deposit_snapshot.account_count]
+  metrics: [accounts_closed, deposit_closure_rate]
+- term: Breakout Branch
+  definition: >-
+    A branch whose deposits grow far faster than its region. In this data every branch in the Denver CO and Boise
+    ID markets is a breakout branch.
+  synonyms: [high-growth branch, fastest-growing branch]
+  related_terms: [Deposit Balance, Market]
+  columns: [dim_branch.branch_name, dim_market.market_name]
+  metrics: [eom_balance]
+- term: Region
+  definition: >-
+    One of four geographic regions of the bank's 15-state footprint: Great Lakes, Northeast, Pacific and Rocky Mountains.
+  business_rules: >-
+    Deposits and consumer loans take the branch's region; commercial payments and facilities take the customer's
+    region. The four values are identical in every table.
+  synonyms: [geography, footprint region]
+  related_terms: [Market]
+  columns: [dim_market.region, dim_branch.region, dim_customer.region]
+  metrics: [commercial_share_pct]
+- term: Market
+  definition: >-
+    A metro area served by the bank's branches, e.g. Cleveland OH or Denver CO; 30 markets in 15 states.
+  synonyms: [metro, MSA, market area]
+  related_terms: [Region]
+  columns: [dim_market.market_name, dim_market.market_id]
+  metrics: []
+- term: Line of Business
+  abbreviation: LOB
+  definition: >-
+    One of the bank's five businesses: Retail Deposits, Consumer Lending, Commercial Payments, Commercial Real Estate
+    and Middle Market Lending, grouped into the Consumer Bank and the Commercial Bank.
+  business_rules: >-
+    Every fact rolls to LOB through dim_product.line_of_business; only the facility fact also has lob_id.
+  synonyms: [LOB, business line]
+  related_terms: [Region]
+  columns: [dim_line_of_business.lob_name, dim_line_of_business.segment, dim_product.line_of_business]
+  metrics: []
+- term: Loan Origination
+  definition: >-
+    A consumer loan booked by the bank, counted once on its origination date with its original principal.
+  synonyms: [originations, bookings, new loans, funded loans]
+  related_terms: [Loan Vintage]
+  columns: [fact_loan_origination.loan_amount, fact_loan_origination.origination_date]
+  metrics: [loan_amount_originated, loan_count, average_loan_size, loan_amount_originated_yoy_growth_pct]
+- term: Loan Vintage
+  definition: >-
+    The year-month a loan was originated (YYYY-MM). Loans are grouped by vintage to compare the credit performance
+    of cohorts booked at different times.
+  business_rules: >-
+    The 2024-01..2024-06 vintages (2024-H1) are the planted bad vintage.
+  synonyms: [vintage, cohort, origination cohort]
+  related_terms: [Delinquency]
+  columns: [fact_loan_origination.vintage]
+  metrics: [any_dpd_rate]
+- term: Delinquency
+  definition: >-
+    A consumer loan whose payment is past due, bucketed as 30 DPD (30-59 days), 60 DPD (60-89 days) or 90+ DPD (90
+    days or more). 'Current' means not past due.
+  business_rules: >-
+    As of June 2026 only; there is no delinquency history.
+  synonyms: [DPD, days past due, past due, arrears]
+  related_terms: [Any-DPD Rate, Loan Vintage]
+  columns: [fact_loan_origination.delinquency_status, fact_loan_origination.days_past_due]
+  metrics: [delinquent_loan_count, dpd_30_loan_count, dpd_60_loan_count, dpd_90_loan_count]
+- term: Any-DPD Rate
+  definition: >-
+    The share of consumer loans that are 30, 60 or 90+ days past due: delinquent loans divided by all loans. Portfolio-wide
+    7.0%; indirect auto 11.5%.
+  business_rules: >-
+    A count ratio of sums, not balance-weighted and not an average of per-group rates.
+  synonyms: [delinquency rate, past-due rate, any-DPD]
+  related_terms: [Delinquency]
+  columns: [fact_loan_origination.delinquency_status]
+  metrics: [any_dpd_rate, dpd_30_rate, dpd_60_rate, dpd_90_rate]
+- term: Home Equity Line of Credit
+  abbreviation: HELOC
+  definition: >-
+    A revolving consumer credit line secured by the borrower's home equity.
+  business_rules: >-
+    Stored as product_name 'Home Equity Line (HELOC)'; product_category 'Home Equity' also includes the closed-end
+    Home Equity Loan.
+  synonyms: [HELOC, home equity line]
+  related_terms: [Loan Origination]
+  columns: [dim_product.product_name]
+  metrics: [loan_count, loan_amount_originated]
+- term: Indirect Auto Loan
+  definition: >-
+    A car loan the bank funds through a dealer rather than directly with the borrower. The highest-delinquency consumer
+    product here.
+  synonyms: [auto loan, dealer auto, indirect auto]
+  related_terms: [Delinquency]
+  columns: [dim_product.product_name]
+  metrics: [loan_count, any_dpd_rate]
+- term: FICO Band
+  definition: >-
+    The borrower's credit-score band at origination: <640, 640-679, 680-719, 720-759 or 760+.
+  synonyms: [credit score band, FICO]
+  related_terms: [Delinquency]
+  columns: [fact_loan_origination.fico_band]
+  metrics: []
+- term: Loan-to-Value
+  abbreviation: LTV
+  definition: >-
+    The loan amount as a fraction of the collateral value at origination (0.72 = 72%).
+  synonyms: [LTV]
+  related_terms: [Loan Origination]
+  columns: [fact_loan_origination.ltv]
+  metrics: [average_ltv]
+- term: Treasury Management Fee Revenue
+  definition: >-
+    Fees the bank earns from commercial clients for payments and treasury services: card, ACH, wire, lockbox, merchant
+    services, real-time payments, FX and liquidity/sweep. $1.87B over the 36-month window.
+  business_rules: >-
+    Additive monthly flow.
+  synonyms: [payments fee revenue, fee income, TM fees, treasury fees, payments revenue]
+  related_terms: [Payment Volume, Industry Vertical]
+  columns: [fact_payment_transaction.fee_revenue_usd]
+  metrics: [fee_revenue, fee_revenue_ytd, fee_revenue_prior_year, fee_revenue_yoy_growth_pct, fee_revenue_growth_vs_first_12mo_pct]
+- term: Payment Volume
+  definition: >-
+    The dollar value of payments a commercial client sends or processes through a payments product in a month.
+  synonyms: [payments volume, dollar volume, throughput]
+  related_terms: [Treasury Management Fee Revenue]
+  columns: [fact_payment_transaction.payment_volume_usd]
+  metrics: [payment_volume]
+- term: Active Payments Client
+  definition: >-
+    A commercial customer with any payments activity in the period. 5,963 of 8,000 commercial customers use payments.
+  synonyms: [active client, payments client]
+  related_terms: [Treasury Management Fee Revenue]
+  columns: [fact_payment_transaction.customer_id]
+  metrics: [active_client_count]
+- term: Industry Vertical
+  definition: >-
+    The industry coverage group of a commercial customer: Healthcare, Technology, Industrial, Real Estate, Energy,
+    Public Sector or Consumer. Consumer customers carry N/A.
+  synonyms: [sector, industry, vertical, coverage group]
+  related_terms: [Treasury Management Fee Revenue, Non-performing Loan]
+  columns: [dim_customer.industry_vertical]
+  metrics: [fee_revenue, nonperforming_balance]
+- term: Commitment
+  definition: >-
+    The maximum amount the bank has agreed to lend on a CRE or middle-market facility.
+  business_rules: >-
+    Semi-additive snapshot balance. June 2026 total $91.4B.
+  synonyms: [commitments, committed amount, facility limit]
+  related_terms: [Outstanding Balance, Undrawn Amount]
+  columns: [fact_loan_facility_snapshot.commitment_amount]
+  metrics: [commitment_amount]
+- term: Outstanding Balance
+  definition: >-
+    The drawn, owed amount on a commercial facility at the snapshot.
+  business_rules: >-
+    Semi-additive snapshot balance. June 2026 total $69.4B.
+  synonyms: [outstandings, drawn balance, loans outstanding, exposure]
+  related_terms: [Commitment, Undrawn Amount]
+  columns: [fact_loan_facility_snapshot.outstanding_balance]
+  metrics: [outstanding_balance, outstanding_balance_prior_year, outstanding_balance_yoy_growth_pct]
+- term: Undrawn Amount
+  definition: >-
+    Commitment not yet drawn: commitment minus outstanding (floored at zero).
+  synonyms: [undrawn, unused commitment, availability]
+  related_terms: [Commitment]
+  columns: [fact_loan_facility_snapshot.undrawn_amount]
+  metrics: [undrawn_amount]
+- term: Risk Rating
+  definition: >-
+    The bank's internal credit grade for a commercial facility: 1-3 Strong, 4-6 Acceptable, 7 Special Mention, 8
+    Substandard or 9 Doubtful.
+  synonyms: [rating grade, credit grade, risk grade]
+  related_terms: [Regulatory Class, Non-performing Loan]
+  columns: [dim_risk_rating.rating_grade, fact_loan_facility_snapshot.risk_rating_id]
+  metrics: [risk_class_share_pct]
+- term: Regulatory Class
+  definition: >-
+    The regulatory bucket of a risk rating: Pass (grades 1-6), Criticized (7 Special Mention) or Classified (8 Substandard,
+    9 Doubtful).
+  business_rules: >-
+    June 2026 mix of outstandings: Pass 84.2%, Criticized 9.7%, Classified 6.2%.
+  synonyms: [credit quality class, criticized, classified, pass]
+  related_terms: [Risk Rating]
+  columns: [dim_risk_rating.regulatory_class]
+  metrics: [risk_class_share_pct]
+- term: Non-performing Loan
+  abbreviation: NPL
+  definition: >-
+    A commercial facility rated Substandard or Doubtful, flagged is_nonperforming. Its outstanding balance is the
+    non-performing balance.
+  synonyms: [NPL, nonperforming, non-accrual, problem loan]
+  related_terms: [Risk Rating, NPL Ratio]
+  columns: [fact_loan_facility_snapshot.is_nonperforming, dim_risk_rating.is_nonperforming]
+  metrics: [nonperforming_balance, npl_ratio]
+- term: NPL Ratio
+  definition: >-
+    Non-performing outstanding balance divided by total outstanding balance at a snapshot. 6.12% in June 2026, up
+    from 4.71% in December 2025.
+  business_rules: >-
+    Ratio of sums at one snapshot.
+  synonyms: [non-performing ratio, NPL rate]
+  related_terms: [Non-performing Loan]
+  columns: [fact_loan_facility_snapshot.outstanding_balance, fact_loan_facility_snapshot.is_nonperforming]
+  metrics: [npl_ratio]
+- term: Net Interest Margin
+  abbreviation: NIM
+  definition: >-
+    Yield earned on a facility minus the bank's cost of funds (4.1%), in basis points. Fixed per facility for its
+    life.
+  business_rules: >-
+    A ratio: average it, never sum it. 100 bps = 1 percentage point.
+  synonyms: [NIM, margin, spread]
+  related_terms: [Outstanding Balance]
+  columns: [fact_loan_facility_snapshot.nim_bps]
+  metrics: [net_interest_margin_bps]
+- term: Commercial Share
+  definition: >-
+    Commercial outstanding balances as a share of consumer deposits plus commercial outstandings in a region, at
+    one snapshot.
+  synonyms: [commercial mix, commercial vs consumer]
+  related_terms: [Region]
+  columns: [fact_loan_facility_snapshot.outstanding_balance, fact_deposit_snapshot.eom_balance]
+  metrics: [commercial_share_pct]
+- term: Year-over-Year Growth
+  abbreviation: YoY
+  definition: >-
+    Growth of a measure against the same period one year earlier: (current - prior year) / prior year.
+  synonyms: [YoY, year over year, annual growth]
+  related_terms: [Year-to-Date]
+  columns: []
+  metrics: [eom_balance_yoy_growth_pct, fee_revenue_yoy_growth_pct, loan_amount_originated_yoy_growth_pct, outstanding_balance_yoy_growth_pct]
+- term: Year-to-Date
+  abbreviation: YTD
+  definition: >-
+    From January 1 of the current year through the current month: 2026-01 through 2026-06 here.
+  synonyms: [YTD]
+  related_terms: [Year-over-Year Growth]
+  columns: [dim_date.year_num]
+  metrics: [fee_revenue_ytd]
+tables:
+- name: dim_date
+  label: Date
+  role: dimension
+  scd_type: 1
+  grain: one row per calendar day, 2023-07-01 to 2026-06-30
+  description: >-
+    Conformed calendar with one row per day from 2023-07-01 to 2026-06-30 (1,096 days). Every fact joins it on its
+    own date column: snapshot_date for the two snapshot facts, origination_date for consumer loans and activity_month
+    for payments. Monthly facts are dated the 1st of the month, so they meet dim_date on day 1.
+  business_purpose: >-
+    Gives every line of business one shared time axis (year, quarter, month, day) for trends, YTD and year-over-year
+    comparisons.
+  synonyms: [calendar, date dimension]
+  primary_key: [date_id]
+  row_count: 1096
+  time_column: date_id
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_date.csv
+    generator: data/_dims.py::build_dim_date
+    method: >-
+      One row per day from START_DATE to DATE_DIM_END with pandas date attributes.
+  known_limitations: []
+  example_questions: [Show fee revenue by quarter for the last 8 quarters.]
+  tags: [conformed]
+  columns:
+  - name: date_id
+    label: Date
+    data_type: DATE
+    logical_type: date
+    semantic_role: key
+    description: >-
+      The calendar date this row describes; the primary key that every fact's date column joins to.
+    synonyms: []
+    nullable: false
+    range: {min: '2023-07-01', max: '2026-06-30'}
+    distinct_count: 1096
+    hierarchy: {name: Calendar, level: Day}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+    derivation: >-
+      pandas date_range(START_DATE, DATE_DIM_END, freq='D') in _dims.build_dim_date.
+  - name: day_of_week
+    label: Day of Week
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      ISO day number of the week, 1 = Monday through 7 = Sunday.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 7}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      dayofweek + 1.
+  - name: day_name
+    label: Day Name
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      English name of the weekday.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Monday, meaning: ISO weekday 1}
+    - {value: Tuesday, meaning: ISO weekday 2}
+    - {value: Wednesday, meaning: ISO weekday 3}
+    - {value: Thursday, meaning: ISO weekday 4}
+    - {value: Friday, meaning: ISO weekday 5}
+    - {value: Saturday, meaning: ISO weekday 6 (weekend)}
+    - {value: Sunday, meaning: ISO weekday 7 (weekend)}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: day_of_month
+    label: Day of Month
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Day number within the month, 1-31. Every monthly snapshot and payments row falls on day 1.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 31}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: month_num
+    label: Month Number
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Calendar month number, 1 = January through 12 = December.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 12}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: month_name
+    label: Month Name
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      English name of the calendar month.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: January, meaning: Calendar month 1}
+    - {value: February, meaning: Calendar month 2}
+    - {value: March, meaning: Calendar month 3}
+    - {value: April, meaning: Calendar month 4}
+    - {value: May, meaning: Calendar month 5}
+    - {value: June, meaning: Calendar month 6}
+    - {value: July, meaning: Calendar month 7}
+    - {value: August, meaning: Calendar month 8}
+    - {value: September, meaning: Calendar month 9}
+    - {value: October, meaning: Calendar month 10}
+    - {value: November, meaning: Calendar month 11}
+    - {value: December, meaning: Calendar month 12}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: year_month
+    label: Year-Month
+    data_type: STRING
+    logical_type: text
+    semantic_role: attribute
+    description: >-
+      Year-qualified month label 'YYYY-MM' (36 values, 2023-07 to 2026-06); the Month level of the Calendar hierarchy
+      and the easiest way to pick one snapshot month.
+    synonyms: []
+    nullable: false
+    example_values: [2023-07, 2025-06, 2026-06]
+    distinct_count: 36
+    hierarchy: {name: Calendar, level: Month}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: quarter_num
+    label: Quarter Number
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Calendar quarter number 1-4 (Q1 = Jan-Mar).
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 4}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: quarter_name
+    label: Quarter
+    data_type: STRING
+    logical_type: text
+    semantic_role: attribute
+    description: >-
+      Year-qualified quarter label 'Qn YYYY', e.g. 'Q2 2026'. Sorts alphabetically by quarter number first, so order
+      chronologically by year_num, quarter_num (or the SML quarter_sort column).
+    synonyms: []
+    nullable: false
+    example_values: [Q3 2023, Q1 2026, Q2 2026]
+    distinct_count: 12
+    hierarchy: {name: Calendar, level: Quarter}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    caveats:
+    - Alphabetical order is not chronological ('Q1 2024' sorts before 'Q3 2023').
+  - name: year_num
+    label: Year
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Calendar year, 2023-2026. 2023 and 2026 are half years in this window (Jul-Dec 2023, Jan-Jun 2026).
+    synonyms: []
+    nullable: false
+    range: {min: 2023, max: 2026}
+    hierarchy: {name: Calendar, level: Year}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    caveats:
+    - 'Partial years at both ends: compare full calendar years only for 2024 vs 2025.'
+  - name: is_weekend
+    label: Is Weekend
+    data_type: BOOL
+    logical_type: boolean
+    semantic_role: flag
+    description: >-
+      TRUE on Saturdays and Sundays.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: is_month_end
+    label: Is Month End
+    data_type: BOOL
+    logical_type: boolean
+    semantic_role: flag
+    description: >-
+      TRUE on the last calendar day of each month. Despite the use case and SML describing it as the snapshot-date
+      flag, it is FALSE on every snapshot date, because snapshots are dated the 1st of the month.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    caveats:
+    - 'Do not use it to select snapshot rows: it matches none of them.'
+  - name: prior_year_quarter_name
+    label: Prior-Year Quarter
+    data_type: STRING
+    logical_type: text
+    semantic_role: attribute
+    description: >-
+      Label of the same quarter one year earlier, e.g. 'Q2 2025' for any day in Q2 2026. An SML calculated column
+      used by the model's quarter-level ParallelPeriod; not in the warehouse table.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Defined in the SML dataset dim_date (calculated column), not in the CSV or DDL.
+    derived: true
+    expression: CONCAT('Q', CAST(dim_date.quarter_num AS VARCHAR), ' ', CAST(dim_date.year_num - 1 AS VARCHAR))
+  - name: prior_year_year_month
+    label: Prior-Year Month
+    data_type: STRING
+    logical_type: text
+    semantic_role: attribute
+    description: >-
+      'YYYY-MM' label of the same month one year earlier. An SML calculated column for month-level prior-year comparisons;
+      not in the warehouse table.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Defined in the SML dataset dim_date (BigQuery FORMAT('%d-%02d', year_num - 1, month_num)).
+    derived: true
+    expression: CONCAT(CAST(dim_date.year_num - 1 AS VARCHAR), '-', LPAD(CAST(dim_date.month_num AS VARCHAR), 2,
+      '0'))
+  - name: quarter_sort
+    label: Quarter Sort Key
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Chronological sort key for quarters, year_num * 10 + quarter_num (e.g. 20262). An SML calculated column; not
+      in the warehouse table.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Defined in the SML dataset dim_date as the sort column of the Quarter level.
+    derived: true
+    expression: dim_date.year_num * 10 + dim_date.quarter_num
+- name: dim_line_of_business
+  label: Line of Business
+  role: dimension
+  scd_type: 1
+  grain: one row per line of business (5 rows)
+  description: >-
+    The bank's five lines of business and the bank segment each belongs to (Consumer Bank or Commercial Bank). fact_loan_facility_snapshot
+    joins it directly on lob_id and dim_product joins it on lob_id; the other facts reach it through dim_product.
+  business_purpose: >-
+    Lets the whole bank be split into its consumer and commercial halves and into the five businesses.
+  synonyms: [LOB]
+  primary_key: [lob_id]
+  row_count: 5
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_line_of_business.csv
+    generator: data/_dims.py::build_dim_line_of_business
+    method: >-
+      One row per entry of _config.LINES_OF_BUSINESS.
+  known_limitations: []
+  example_questions: []
+  tags: [conformed]
+  columns:
+  - name: lob_id
+    label: Line of Business ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the line of business, 1-5; joined from dim_product.lob_id and fact_loan_facility_snapshot.lob_id.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 5}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: lob_name
+    label: Line of Business
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Name of the line of business.
+    synonyms: [LOB, business line]
+    nullable: false
+    allowed_values:
+    - {value: Retail Deposits, meaning: 'Consumer Bank line: branch deposit balances (fact_deposit_snapshot)'}
+    - {value: Consumer Lending, meaning: 'Consumer Bank line: mortgage, home equity, auto and marine/RV loans (fact_loan_origination)'}
+    - {value: Commercial Payments, meaning: 'Commercial Bank line: treasury-management and payments fees (fact_payment_transaction)'}
+    - {value: Commercial Real Estate, meaning: 'Commercial Bank line: CRE construction, term and bridge facilities
+        (fact_loan_facility_snapshot)'}
+    - {value: Middle Market Lending, meaning: 'Commercial Bank line: C&I term, revolving and equipment finance facilities
+        (fact_loan_facility_snapshot)'}
+    hierarchy: {name: Line of Business, level: Line of Business}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Line of Business]
+    quality_checks: [not_null]
+  - name: segment
+    label: Bank Segment
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Which half of the bank the line of business belongs to. Not the same as a customer segment.
+    synonyms: [consumer vs commercial, bank side]
+    nullable: false
+    allowed_values:
+    - {value: Consumer Bank, meaning: Retail Deposits and Consumer Lending}
+    - {value: Commercial Bank, meaning: 'Commercial Payments, Commercial Real Estate and Middle Market Lending'}
+    hierarchy: {name: Line of Business, level: Bank Segment}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+- name: dim_market
+  label: Market
+  role: dimension
+  scd_type: 1
+  grain: one row per metro market (30 rows)
+  description: >-
+    The 30 metro markets of the bank's 15-state footprint, each with its state and region. Branches belong to a
+    market, and the deposit and consumer-loan facts also carry market_id directly (always equal to their branch's
+    market).
+  business_purpose: >-
+    Geography for branch-based businesses: deposits by region and market, HELOC by state, auto loans by market.
+  synonyms: []
+  primary_key: [market_id]
+  row_count: 30
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_market.csv
+    generator: data/_dims.py::build_dim_market
+    method: >-
+      Region > state > metro from _config.REGION_STATES and MARKET_METROS, numbered in that order.
+  known_limitations: []
+  example_questions: []
+  tags: [conformed, geography]
+  columns:
+  - name: market_id
+    label: Market ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the metro market, 1-30; joined from dim_branch, fact_deposit_snapshot and fact_loan_origination.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 30}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: market_name
+    label: Market
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Metro market name with state suffix, e.g. 'Cleveland OH'.
+    synonyms: [metro, MSA]
+    nullable: false
+    allowed_values:
+    - {value: Buffalo NY, meaning: 'Metro market 1 in NY, Northeast region. Indirect auto hot market (story B4)'}
+    - {value: Albany NY, meaning: 'Metro market 2 in NY, Northeast region'}
+    - {value: Rochester NY, meaning: 'Metro market 3 in NY, Northeast region'}
+    - {value: Pittsburgh PA, meaning: 'Metro market 4 in PA, Northeast region'}
+    - {value: Erie PA, meaning: 'Metro market 5 in PA, Northeast region'}
+    - {value: Hartford CT, meaning: 'Metro market 6 in CT, Northeast region'}
+    - {value: Stamford CT, meaning: 'Metro market 7 in CT, Northeast region'}
+    - {value: Boston MA, meaning: 'Metro market 8 in MA, Northeast region'}
+    - {value: Portland ME, meaning: 'Metro market 9 in ME, Northeast region'}
+    - {value: Burlington VT, meaning: 'Metro market 10 in VT, Northeast region'}
+    - {value: Cleveland OH, meaning: 'Metro market 11 in OH, Great Lakes region. Indirect auto hot market (story
+        B4)'}
+    - {value: Columbus OH, meaning: 'Metro market 12 in OH, Great Lakes region. Indirect auto hot market (story
+        B4)'}
+    - {value: Cincinnati OH, meaning: 'Metro market 13 in OH, Great Lakes region'}
+    - {value: Akron OH, meaning: 'Metro market 14 in OH, Great Lakes region'}
+    - {value: Detroit MI, meaning: 'Metro market 15 in MI, Great Lakes region. Indirect auto hot market (story B4)'}
+    - {value: Ann Arbor MI, meaning: 'Metro market 16 in MI, Great Lakes region'}
+    - {value: Indianapolis IN, meaning: 'Metro market 17 in IN, Great Lakes region'}
+    - {value: Fort Wayne IN, meaning: 'Metro market 18 in IN, Great Lakes region'}
+    - {value: Denver CO, meaning: 'Metro market 19 in CO, Rocky Mountains region. Breakout deposit-growth market
+        (story A3)'}
+    - {value: Boulder CO, meaning: 'Metro market 20 in CO, Rocky Mountains region'}
+    - {value: Colorado Springs CO, meaning: 'Metro market 21 in CO, Rocky Mountains region'}
+    - {value: Salt Lake City UT, meaning: 'Metro market 22 in UT, Rocky Mountains region'}
+    - {value: Provo UT, meaning: 'Metro market 23 in UT, Rocky Mountains region'}
+    - {value: Boise ID, meaning: 'Metro market 24 in ID, Rocky Mountains region. Breakout deposit-growth market
+        (story A3)'}
+    - {value: Seattle WA, meaning: 'Metro market 25 in WA, Pacific region'}
+    - {value: Tacoma WA, meaning: 'Metro market 26 in WA, Pacific region'}
+    - {value: Spokane WA, meaning: 'Metro market 27 in WA, Pacific region'}
+    - {value: Portland OR, meaning: 'Metro market 28 in OR, Pacific region'}
+    - {value: Eugene OR, meaning: 'Metro market 29 in OR, Pacific region'}
+    - {value: Anchorage AK, meaning: 'Metro market 30 in AK, Pacific region'}
+    hierarchy: {name: Branch Geography, level: Market}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Market]
+    quality_checks: [not_null]
+  - name: state
+    label: State
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Two-letter US state code of the market.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: AK, meaning: Alaska (Pacific)}
+    - {value: CO, meaning: Colorado (Rocky Mountains)}
+    - {value: CT, meaning: Connecticut (Northeast)}
+    - {value: ID, meaning: Idaho (Rocky Mountains)}
+    - {value: IN, meaning: Indiana (Great Lakes)}
+    - {value: MA, meaning: Massachusetts (Northeast)}
+    - {value: ME, meaning: Maine (Northeast)}
+    - {value: MI, meaning: Michigan (Great Lakes)}
+    - {value: NY, meaning: New York (Northeast)}
+    - {value: OH, meaning: Ohio (Great Lakes)}
+    - {value: OR, meaning: Oregon (Pacific)}
+    - {value: PA, meaning: Pennsylvania (Northeast)}
+    - {value: UT, meaning: Utah (Rocky Mountains)}
+    - {value: VT, meaning: Vermont (Northeast)}
+    - {value: WA, meaning: Washington (Pacific)}
+    hierarchy: {name: Branch Geography, level: State}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: region
+    label: Region
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Footprint region of the market.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Great Lakes, meaning: 'OH, MI and IN: the bank''s historical core, 34% of branches and customers by
+        design'}
+    - {value: Northeast, meaning: 'NY, PA, CT, MA, ME and VT: 30% weight'}
+    - {value: Pacific, meaning: 'WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike
+        (story A2)'}
+    - {value: Rocky Mountains, meaning: 'CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1)'}
+    hierarchy: {name: Branch Geography, level: Region}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Region]
+    quality_checks: [not_null]
+- name: dim_branch
+  label: Branch
+  role: dimension
+  scd_type: 1
+  grain: one row per branch (1,000 rows)
+  description: >-
+    The bank's 1,000 branches, each in one market, with the market's state and region copied onto the branch. Deposits
+    and consumer loans join here on branch_id.
+  business_purpose: >-
+    Branch-level deposit growth and attrition, and branch geography for consumer lending.
+  synonyms: []
+  primary_key: [branch_id]
+  row_count: 1000
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_branch.csv
+    generator: data/_dims.py::build_dim_branch
+    method: >-
+      1,000 branches assigned to markets with probability proportional to region weight spread evenly over the region's
+      markets; branch type drawn 82/12/6. A lognormal size multiplier (not exported) scales each branch's deposits.
+  known_limitations: []
+  example_questions: ['Which branches grew deposits fastest quarter-over-quarter?']
+  tags: [conformed, geography]
+  columns:
+  - name: branch_id
+    label: Branch ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the branch, 1-1000; joined from fact_deposit_snapshot and fact_loan_origination.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 1000}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: branch_name
+    label: Branch
+    data_type: STRING
+    logical_type: name
+    semantic_role: attribute
+    description: >-
+      Generated branch name '<market> Branch #nn', numbered within its market, e.g. 'Denver CO Branch #23'. Unique.
+    synonyms: []
+    nullable: false
+    example_values: ['Boise ID Branch #01', 'Denver CO Branch #23', 'Akron OH Branch #01']
+    distinct_count: 1000
+    hierarchy: {name: Branch Geography, level: Branch}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: branch_type
+    label: Branch Type
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Physical format of the branch, drawn 82/12/6 across the three types.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Financial Center, meaning: 'Full-service branch, 82% of branches (801)'}
+    - {value: In-Store, meaning: 'Branch inside a retail store, 12% (132)'}
+    - {value: Private Bank Office, meaning: 'Private banking office, 6% (67)'}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: market_id
+    label: Market ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      The metro market the branch belongs to; joins dim_market.market_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_market, column: market_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: state
+    label: State
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Two-letter state of the branch, copied from its market.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: AK, meaning: Alaska (Pacific)}
+    - {value: CO, meaning: Colorado (Rocky Mountains)}
+    - {value: CT, meaning: Connecticut (Northeast)}
+    - {value: ID, meaning: Idaho (Rocky Mountains)}
+    - {value: IN, meaning: Indiana (Great Lakes)}
+    - {value: MA, meaning: Massachusetts (Northeast)}
+    - {value: ME, meaning: Maine (Northeast)}
+    - {value: MI, meaning: Michigan (Great Lakes)}
+    - {value: NY, meaning: New York (Northeast)}
+    - {value: OH, meaning: Ohio (Great Lakes)}
+    - {value: OR, meaning: Oregon (Pacific)}
+    - {value: PA, meaning: Pennsylvania (Northeast)}
+    - {value: UT, meaning: Utah (Rocky Mountains)}
+    - {value: VT, meaning: Vermont (Northeast)}
+    - {value: WA, meaning: Washington (Pacific)}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: region
+    label: Region
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Footprint region of the branch, copied from its market. Use it to put deposits and consumer loans in a region.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Great Lakes, meaning: 'OH, MI and IN: the bank''s historical core, 34% of branches and customers by
+        design'}
+    - {value: Northeast, meaning: 'NY, PA, CT, MA, ME and VT: 30% weight'}
+    - {value: Pacific, meaning: 'WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike
+        (story A2)'}
+    - {value: Rocky Mountains, meaning: 'CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1)'}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Region]
+    quality_checks: [not_null]
+- name: dim_product
+  label: Product
+  role: dimension
+  scd_type: 1
+  grain: one row per product (24 rows)
+  description: >-
+    The conformed product catalog across all four lines of business: 4 deposit products, 6 consumer loan products,
+    8 payments products and 6 commercial lending products. Every fact joins it on product_id, which makes it the
+    common path to line of business.
+  business_purpose: >-
+    Product and product-category analysis in every business, and the cross-LOB rollup by line of business.
+  synonyms: []
+  primary_key: [product_id]
+  row_count: 24
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_product.csv
+    generator: data/_dims.py::build_dim_product
+    method: >-
+      One row per entry of _config.PRODUCTS.
+  known_limitations: []
+  example_questions: []
+  tags: [conformed]
+  columns:
+  - name: product_id
+    label: Product ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the product, 1-24; joined from every fact table.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 24}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: product_name
+    label: Product
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Product name, exactly as stored; use these literals in filters.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Consumer Checking, meaning: 'Product 1: Checking category, Retail Deposits line of business'}
+    - {value: Consumer Savings, meaning: 'Product 2: Savings category, Retail Deposits line of business'}
+    - {value: Money Market Account, meaning: 'Product 3: Money Market category, Retail Deposits line of business'}
+    - {value: Certificate of Deposit, meaning: 'Product 4: CD category, Retail Deposits line of business'}
+    - {value: 30-Year Fixed Mortgage, meaning: 'Product 5: Mortgage category, Consumer Lending line of business'}
+    - {value: 15-Year Fixed Mortgage, meaning: 'Product 6: Mortgage category, Consumer Lending line of business'}
+    - {value: Home Equity Line (HELOC), meaning: 'Product 7: Home Equity category, Consumer Lending line of business'}
+    - {value: Home Equity Loan, meaning: 'Product 8: Home Equity category, Consumer Lending line of business'}
+    - {value: Indirect Auto Loan, meaning: 'Product 9: Auto category, Consumer Lending line of business'}
+    - {value: Marine & RV Loan, meaning: 'Product 10: Specialty category, Consumer Lending line of business'}
+    - {value: Commercial Card, meaning: 'Product 11: Card category, Commercial Payments line of business'}
+    - {value: ACH Origination, meaning: 'Product 12: ACH category, Commercial Payments line of business'}
+    - {value: Domestic Wire, meaning: 'Product 13: Wire category, Commercial Payments line of business'}
+    - {value: Lockbox Services, meaning: 'Product 14: Receivables category, Commercial Payments line of business'}
+    - {value: Merchant Services, meaning: 'Product 15: Card category, Commercial Payments line of business'}
+    - {value: Real-Time Payments, meaning: 'Product 16: RTP category, Commercial Payments line of business'}
+    - {value: FX & Cross-Border, meaning: 'Product 17: FX category, Commercial Payments line of business'}
+    - {value: Liquidity & Sweep, meaning: 'Product 18: Liquidity category, Commercial Payments line of business'}
+    - {value: CRE Construction Loan, meaning: 'Product 19: CRE category, Commercial Real Estate line of business'}
+    - {value: CRE Term Loan, meaning: 'Product 20: CRE category, Commercial Real Estate line of business'}
+    - {value: CRE Bridge Loan, meaning: 'Product 21: CRE category, Commercial Real Estate line of business'}
+    - {value: C&I Term Loan, meaning: 'Product 22: C&I category, Middle Market Lending line of business'}
+    - {value: C&I Revolving Line, meaning: 'Product 23: C&I category, Middle Market Lending line of business'}
+    - {value: Equipment Finance, meaning: 'Product 24: Equipment category, Middle Market Lending line of business'}
+    hierarchy: {name: Product, level: Product}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Home Equity Line of Credit, Indirect Auto Loan]
+    quality_checks: [not_null]
+  - name: product_category
+    label: Product Category
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Product family within a line of business (18 values).
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Checking, meaning: Retail deposit checking (product 1)}
+    - {value: Savings, meaning: Retail deposit savings (product 2)}
+    - {value: Money Market, meaning: Retail deposit money market (product 3)}
+    - {value: CD, meaning: Certificate of deposit (product 4)}
+    - {value: Mortgage, meaning: 30- and 15-year fixed first mortgages}
+    - {value: Home Equity, meaning: HELOC and closed-end home equity loan}
+    - {value: Auto, meaning: Indirect auto loans booked through dealers}
+    - {value: Specialty, meaning: Marine and RV loans}
+    - {value: Card, meaning: Commercial card and merchant services}
+    - {value: ACH, meaning: ACH origination}
+    - {value: Wire, meaning: Domestic wire}
+    - {value: Receivables, meaning: Lockbox services}
+    - {value: RTP, meaning: Real-time payments}
+    - {value: FX, meaning: FX and cross-border payments}
+    - {value: Liquidity, meaning: Liquidity and sweep services}
+    - {value: CRE, meaning: 'Commercial real estate construction, term and bridge loans'}
+    - {value: C&I, meaning: Commercial and industrial term loans and revolving lines}
+    - {value: Equipment, meaning: Equipment finance}
+    hierarchy: {name: Product, level: Product Category}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: line_of_business
+    label: Line of Business
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Name of the line of business that sells the product; same values as dim_line_of_business.lob_name.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Retail Deposits, meaning: 'Consumer Bank line: branch deposit balances (fact_deposit_snapshot)'}
+    - {value: Consumer Lending, meaning: 'Consumer Bank line: mortgage, home equity, auto and marine/RV loans (fact_loan_origination)'}
+    - {value: Commercial Payments, meaning: 'Commercial Bank line: treasury-management and payments fees (fact_payment_transaction)'}
+    - {value: Commercial Real Estate, meaning: 'Commercial Bank line: CRE construction, term and bridge facilities
+        (fact_loan_facility_snapshot)'}
+    - {value: Middle Market Lending, meaning: 'Commercial Bank line: C&I term, revolving and equipment finance facilities
+        (fact_loan_facility_snapshot)'}
+    hierarchy: {name: Product, level: Line of Business}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Line of Business]
+    quality_checks: [not_null]
+  - name: lob_id
+    label: Line of Business ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Line of business of the product; joins dim_line_of_business.lob_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_line_of_business, column: lob_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+- name: dim_risk_rating
+  label: Risk Rating
+  role: dimension
+  scd_type: 1
+  grain: one row per risk-rating grade (5 rows)
+  description: >-
+    The commercial credit rating scale: five grades, their regulatory class and whether the grade counts as non-performing.
+    Only fact_loan_facility_snapshot uses it.
+  business_purpose: >-
+    Credit-quality mix and non-performing analysis of the commercial loan book.
+  synonyms: []
+  primary_key: [risk_rating_id]
+  row_count: 5
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_risk_rating.csv
+    generator: data/_dims.py::build_dim_risk_rating
+    method: >-
+      One row per entry of _config.RISK_RATINGS.
+  known_limitations: []
+  example_questions: []
+  tags: [conformed, credit]
+  columns:
+  - name: risk_rating_id
+    label: Risk Rating ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the grade, 1-5 from strongest to weakest; joined from fact_loan_facility_snapshot.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 5}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: rating_grade
+    label: Rating Grade
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Internal risk grade of a commercial facility, strongest to weakest.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: 1-3 Strong, meaning: 'Grades 1-3, Pass; 34% of facilities at booking'}
+    - {value: 4-6 Acceptable, meaning: 'Grades 4-6, Pass; 52% at booking'}
+    - {value: 7 Special Mention, meaning: 'Grade 7, Criticized; 9% at booking. Story D1 facilities pass through
+        it in 2026-01..03'}
+    - {value: 8 Substandard, meaning: 'Grade 8, Classified, non-performing; 4% at booking. Story D1 facilities land
+        here from 2026-04'}
+    - {value: 9 Doubtful, meaning: 'Grade 9, Classified, non-performing; 1% at booking'}
+    hierarchy: {name: Risk Rating, level: Rating Grade}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Risk Rating]
+    quality_checks: [not_null]
+  - name: regulatory_class
+    label: Regulatory Class
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Regulatory bucket of the grade.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Pass, meaning: Grades 1-6}
+    - {value: Criticized, meaning: Grade 7 Special Mention}
+    - {value: Classified, meaning: Grades 8 Substandard and 9 Doubtful}
+    hierarchy: {name: Risk Rating, level: Regulatory Class}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Regulatory Class]
+    quality_checks: [not_null]
+  - name: is_nonperforming
+    label: Is Non-performing
+    data_type: BOOL
+    logical_type: boolean
+    semantic_role: flag
+    description: >-
+      TRUE for Substandard and Doubtful; the facility fact copies it onto each row.
+    synonyms: []
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Non-performing Loan]
+    quality_checks: [not_null]
+- name: dim_customer
+  label: Customer
+  role: dimension
+  scd_type: 1
+  grain: 'one row per customer (58,000 rows: 50,000 consumer, 8,000 commercial)'
+  description: >-
+    Every customer of the bank: 50,000 consumer households (ids 1-50000) and 8,000 commercial clients (ids 50001-58000),
+    with segment, industry vertical, revenue band and home region. Consumer loans join it on the borrower; commercial
+    payments and facilities join it on the client. Deposits do not carry a customer.
+  business_purpose: >-
+    Customer segment and industry analysis for consumer lending, treasury management and commercial credit, and
+    the region axis for the commercial facts.
+  synonyms: []
+  primary_key: [customer_id]
+  natural_key: [customer_key]
+  row_count: 58000
+  refresh_cadence: static (synthetic, generated once)
+  lineage:
+    source_file: data/dim_customer.csv
+    generator: data/_dims.py::build_dim_customer
+    method: >-
+      Consumers then commercial clients, with segment, vertical, revenue band and region drawn from _config weights;
+      state uniform within region; acquisition date uniform over a trailing span.
+  known_limitations:
+  - segment holds two different segment lists; filter customer_type when only one side is meant.
+  example_questions: []
+  tags: [conformed, pii]
+  columns:
+  - name: customer_id
+    label: Customer ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the customer; 1-50000 are consumers, 50001-58000 commercial clients. Joined from fact_loan_origination,
+      fact_payment_transaction and fact_loan_facility_snapshot.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 58000}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: customer_key
+    label: Customer Number
+    data_type: STRING
+    logical_type: identifier
+    semantic_role: attribute
+    description: >-
+      Business customer number, 'CONS-nnnnnnn' for consumers and 'COMM-nnnnnnn' for commercial clients, zero-padded
+      customer_id.
+    synonyms: [account number, CIF]
+    nullable: false
+    example_values: [CONS-0000001, COMM-0050001]
+    distinct_count: 58000
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: customer_name
+    label: Customer Name
+    data_type: STRING
+    logical_type: name
+    semantic_role: attribute
+    description: >-
+      Generated customer label: '<segment> Household nnnnn' for consumers and '<vertical> <suffix> nnnnn' for commercial
+      clients (e.g. 'Healthcare Partners 00182'). Synthetic, not a real person or company.
+    synonyms: [client, client name]
+    nullable: false
+    example_values: [Mass Market Household 00001, Technology Group 05845, Healthcare Partners 00182]
+    distinct_count: 58000
+    hierarchy: {name: Customer, level: Customer}
+    classification: {pii: direct, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: customer_type
+    label: Customer Type
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Whether the customer is a consumer household or a commercial client.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Consumer, meaning: 'Retail household (50,000); borrows consumer loans'}
+    - {value: Commercial, meaning: 'Business client (8,000); uses payments and CRE / middle-market facilities'}
+    hierarchy: {name: Customer, level: Customer Type}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: segment
+    label: Customer Segment
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Customer segment; consumer and commercial customers use different segment lists in the same column.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Mass Market, meaning: 'Consumer, 60% of consumers'}
+    - {value: Mass Affluent, meaning: 'Consumer, 28%'}
+    - {value: Private / HNW, meaning: 'Consumer private-banking / high-net-worth, 5%'}
+    - {value: Small Business, meaning: 'Consumer-side small business, 7%'}
+    - {value: Middle Market, meaning: 'Commercial, 60% of commercial clients'}
+    - {value: Corporate, meaning: 'Commercial, 28%'}
+    - {value: Institutional, meaning: 'Commercial, 12%'}
+    hierarchy: {name: Customer, level: Customer Segment}
+    classification: {pii: indirect, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: industry_vertical
+    label: Industry Vertical
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Industry coverage vertical of a commercial client; N/A for consumers.
+    synonyms: [sector, industry]
+    nullable: false
+    allowed_values:
+    - {value: Healthcare, meaning: 'Commercial vertical, 19% of commercial customers; over-indexes on payments fee
+        revenue (x1.7, story C1)'}
+    - {value: Technology, meaning: 'Commercial vertical, 16% of commercial customers; over-indexes on payments fee
+        revenue (x1.6, story C1)'}
+    - {value: Industrial, meaning: 'Commercial vertical, 18% of commercial customers'}
+    - {value: Real Estate, meaning: 'Commercial vertical, 17% of commercial customers; its CRE Term and Bridge loans
+        migrate to non-performing in 2026 (story D1)'}
+    - {value: Energy, meaning: 'Commercial vertical, 10% of commercial customers'}
+    - {value: Public Sector, meaning: 'Commercial vertical, 11% of commercial customers'}
+    - {value: Consumer, meaning: 'Commercial vertical for consumer-goods companies, 9% of commercial customers.
+        Not the same as customer_type Consumer'}
+    - {value: N/A, meaning: 'Not applicable: every consumer customer (customer_type Consumer) carries N/A'}
+    hierarchy: {name: Industry Vertical, level: Industry Vertical}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Industry Vertical]
+    quality_checks: [not_null]
+  - name: revenue_band
+    label: Revenue Band
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Annual revenue band of a commercial client; N/A for consumers. Uses en dashes in the stored text, e.g. '$10M–$50M'.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: $10M–$50M, meaning: 46% of commercial clients}
+    - {value: $50M–$250M, meaning: 34%}
+    - {value: $250M–$1B, meaning: 15%}
+    - {value: '>$1B', meaning: 5%}
+    - {value: N/A, meaning: Consumer customers}
+    classification: {pii: none, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null]
+    caveats:
+    - The range separator is an en dash (U+2013), not a hyphen; copy literals exactly.
+  - name: region
+    label: Customer Region
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Home region of the customer. The region axis for commercial payments and facilities; for consumer borrowers
+      it equals the booking branch's region.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Great Lakes, meaning: 'OH, MI and IN: the bank''s historical core, 34% of branches and customers by
+        design'}
+    - {value: Northeast, meaning: 'NY, PA, CT, MA, ME and VT: 30% weight'}
+    - {value: Pacific, meaning: 'WA, OR and AK: 20% weight; home of the planted Mass Market deposit-attrition spike
+        (story A2)'}
+    - {value: Rocky Mountains, meaning: 'CO, UT and ID: 16% weight; the fastest-growing deposit region (story A1)'}
+    hierarchy: {name: Customer Geography, level: Region}
+    classification: {pii: indirect, sensitivity: internal}
+    glossary_terms: [Region]
+    quality_checks: [not_null]
+  - name: state
+    label: Customer State
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Two-letter home state of the customer, within its region.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: AK, meaning: Alaska (Pacific)}
+    - {value: CO, meaning: Colorado (Rocky Mountains)}
+    - {value: CT, meaning: Connecticut (Northeast)}
+    - {value: ID, meaning: Idaho (Rocky Mountains)}
+    - {value: IN, meaning: Indiana (Great Lakes)}
+    - {value: MA, meaning: Massachusetts (Northeast)}
+    - {value: ME, meaning: Maine (Northeast)}
+    - {value: MI, meaning: Michigan (Great Lakes)}
+    - {value: NY, meaning: New York (Northeast)}
+    - {value: OH, meaning: Ohio (Great Lakes)}
+    - {value: OR, meaning: Oregon (Pacific)}
+    - {value: PA, meaning: Pennsylvania (Northeast)}
+    - {value: UT, meaning: Utah (Rocky Mountains)}
+    - {value: VT, meaning: Vermont (Northeast)}
+    - {value: WA, meaning: Washington (Pacific)}
+    hierarchy: {name: Customer Geography, level: State}
+    classification: {pii: indirect, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: acquisition_date
+    label: Acquisition Date
+    data_type: DATE
+    logical_type: date
+    semantic_role: attribute
+    description: >-
+      Date the customer relationship began. Consumers span about 8 years and commercial clients about 12 years before
+      the window end; payments activity starts at the later of this date and 2023-07-01.
+    synonyms: [customer since, onboarding date]
+    nullable: false
+    range: {min: '2011-09-24', max: '2026-06-14'}
+    distinct_count: 5030
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null]
+- name: fact_deposit_snapshot
+  label: Deposit Snapshot
+  role: fact
+  fact_type: periodic_snapshot
+  grain: one row per branch x deposit product x customer segment x month (snapshot dated the 1st)
+  description: >-
+    Monthly snapshot of retail deposits: for each branch, deposit product (checking, savings, money market, CD)
+    and customer segment, the month's closing balance, average daily balance and open accounts, plus the accounts
+    opened, accounts closed and interest expense during the month. 36 snapshots from 2023-07-01 to 2026-06-01, 409,788
+    rows; the June 2026 book is $117.5B in 15.2M accounts. Balances and account counts are semi-additive; flows
+    are additive.
+  business_purpose: >-
+    Deposit growth by region and branch, deposit mix by product and segment, and attrition: the Retail Deposits
+    line of business (stories A1, A2, A3).
+  synonyms: [deposits, deposit balances, retail deposits]
+  primary_key: [deposit_snapshot_id]
+  natural_key: [snapshot_date, branch_id, product_id, customer_segment]
+  row_count: 409788
+  time_column: snapshot_date
+  refresh_cadence: monthly (simulated)
+  lineage:
+    source_file: data/fact_deposit_snapshot.csv
+    generator: data/_facts.py::build_deposit_snapshot
+    method: >-
+      Per branch x deposit category x present segment, a starting balance compounded monthly for 36 months with
+      the region, breakout-market and attrition multipliers of stories A1-A3.
+  known_limitations:
+  - Snapshots are dated the 1st of the month, not the month-end date.
+  - 'No customer key: segment is the only customer attribute.'
+  - Only the four consumer deposit products; no commercial deposits.
+  example_questions:
+  - Show total deposit balances by region and product for the last 12 months.
+  - Which branches grew deposits fastest quarter-over-quarter?
+  - What is our deposit mix by customer segment?
+  - Where is deposit attrition highest?
+  tags: [retail-deposits, semi-additive]
+  columns:
+  - name: deposit_snapshot_id
+    label: Deposit Snapshot ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate row number of the snapshot row, 1-409788; no business meaning.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 409788}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: snapshot_date
+    label: Snapshot Date
+    data_type: DATE
+    logical_type: date
+    semantic_role: foreign_key
+    description: >-
+      Month of the snapshot, stored as the 1st of the month (2023-07-01 .. 2026-06-01, 36 values) even though balances
+      are month-end; joins dim_date.date_id. 2026-06-01 is the current snapshot.
+    synonyms: []
+    nullable: false
+    range: {min: '2023-07-01', max: '2026-06-01'}
+    distinct_count: 36
+    references: {table: dim_date, column: date_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Snapshot Balance]
+    quality_checks: [not_null, relationships]
+  - name: branch_id
+    label: Branch ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Branch holding the deposits; joins dim_branch.branch_id. All 1,000 branches appear.
+    synonyms: []
+    nullable: false
+    references: {table: dim_branch, column: branch_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: market_id
+    label: Market ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Market of the branch, denormalized onto the fact; joins dim_market.market_id and always equals dim_branch.market_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_market, column: market_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: product_id
+    label: Product ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Deposit product; joins dim_product.product_id. Only products 1-4 (Consumer Checking, Consumer Savings, Money
+      Market Account, Certificate of Deposit) occur.
+    synonyms: []
+    nullable: false
+    references: {table: dim_product, column: product_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: customer_segment
+    label: Deposit Segment
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Customer segment of the deposits in this row, a degenerate dimension on the fact (no customer key). Not every
+      branch x product carries every segment (presence 100/90/40/55%).
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Mass Market, meaning: Mass-market retail households; Pacific Mass Market carries the attrition spike
+        from 2026-03 (story A2)}
+    - {value: Mass Affluent, meaning: Mass-affluent households}
+    - {value: Private / HNW, meaning: Private banking and high-net-worth clients; ~4.2x the per-account balance
+        of Mass Affluent}
+    - {value: Small Business, meaning: Small-business deposit customers served through branches}
+    hierarchy: {name: Deposit Segment, level: Deposit Segment}
+    classification: {pii: indirect, sensitivity: internal}
+    glossary_terms: [Deposit Mix]
+    quality_checks: [not_null]
+  - name: eom_balance
+    label: EOM Balance
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Deposit balance at the close of the snapshot month for this branch x product x segment, in USD. Semi-additive:
+      sum across branches, products and segments for one snapshot_date, never across months.
+    synonyms: [deposits, deposit balance, ending balance]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 413495.6, max: 83643830.93}
+    classification: &id001 {pii: none, sensitivity: confidential}
+    glossary_terms: [Deposit Balance, Snapshot Balance]
+    quality_checks:
+    - not_null
+    - {range: [0, 100000000]}
+    derivation: >-
+      Starting balance (category base x branch size x segment weight x U(0.75,1.25)) compounded monthly at 5%/yr
+      x region multiplier (Rocky Mountains 2.6x) x 3.4 in Denver CO and Boise ID; Pacific Mass Market loses an extra
+      4.5% a month from 2026-03; x U(0.985,1.015) noise.
+  - name: avg_daily_balance
+    label: Average Daily Balance
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Average of the daily balances during the snapshot month, in USD; 0.2-3.5% below the modeled balance. Semi-additive
+      like eom_balance.
+    synonyms: [ADB]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 410318.52, max: 84007067.26}
+    classification: *id001
+    glossary_terms: [Average Daily Balance]
+    quality_checks: [not_null]
+    derivation: >-
+      Modeled balance x U(0.965, 0.998).
+  - name: account_count
+    label: Account Count
+    data_type: INT64
+    logical_type: count
+    semantic_role: measure
+    description: >-
+      Open deposit accounts at the snapshot. Semi-additive: sum across branches, products and segments for one snapshot
+      only.
+    synonyms: [accounts, open accounts]
+    unit: accounts
+    format: '#,##0'
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 8, max: 28027}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Modeled balance / average account balance (category base x segment multiplier), at least 1.
+  - name: accounts_opened
+    label: Accounts Opened
+    data_type: INT64
+    logical_type: count
+    semantic_role: measure
+    description: >-
+      Deposit accounts opened during the snapshot month. Additive flow: sum over any period.
+    synonyms: [new accounts, openings]
+    unit: accounts
+    format: '#,##0'
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 0, max: 1092}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      account_count x (monthly growth rate + 0.8% base churn), rounded.
+  - name: accounts_closed
+    label: Accounts Closed
+    data_type: INT64
+    logical_type: count
+    semantic_role: measure
+    description: >-
+      Deposit accounts closed during the snapshot month (attrition). Additive flow. Pacific Mass Market closes 4.3%
+      of its accounts a month from 2026-03 versus 0.8% elsewhere.
+    synonyms: [closures, attrition, churned accounts]
+    unit: accounts
+    format: '#,##0'
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 0, max: 918}
+    classification: *id001
+    glossary_terms: [Deposit Attrition]
+    quality_checks: [not_null]
+    derivation: >-
+      account_count x 0.8% base churn, plus account_count x 3.5% in the Pacific / Mass Market hotspot from 2026-03-01.
+  - name: interest_expense_mtd
+    label: Interest Expense
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Interest the bank paid on these deposits for the snapshot month, in USD. The 'mtd' suffix means the full month:
+      each row is one month's expense, additive over periods.
+    synonyms: [deposit interest expense, interest paid]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 78.85, max: 223050.22}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      eom_balance x product APY / 12 (checking 0.1%, savings 2.0%, money market 3.2%, CD 4.5%).
+- name: fact_loan_origination
+  label: Consumer Loan Origination
+  role: fact
+  fact_type: transaction
+  grain: one row per consumer loan booked
+  description: >-
+    Every consumer loan the bank booked between 2023-07-01 and 2026-06-30 (200,000 loans, $27.0B originated): mortgages,
+    home equity lines and loans, indirect auto and marine/RV. Each row carries the original terms (amount, rate,
+    term, FICO band, LTV), the booking branch and market, the borrower, and its state as of June 2026 (current balance,
+    delinquency bucket, days past due). loan_amount is additive; current_balance is an as-of balance that is additive
+    across loans.
+  business_purpose: >-
+    Consumer Lending: origination volume, loan size and pricing, and credit performance by vintage, product and
+    geography (stories B1-B4).
+  synonyms: [consumer loans, originations, loan book]
+  primary_key: [loan_id]
+  row_count: 200000
+  time_column: origination_date
+  refresh_cadence: daily bookings; delinquency as of 2026-06 (simulated)
+  lineage:
+    source_file: data/fact_loan_origination.csv
+    generator: data/_facts.py::build_loan_origination
+    method: >-
+      Per product, the configured share of 200,000 loans booked at branches weighted by region (auto x2.4 in four
+      hot markets), in months weighted by 5%/yr growth and seasonality (HELOC in OH/NY/PA x3.2 from 2026-01), with
+      lognormal amounts and as-of delinquency.
+  known_limitations:
+  - Delinquency and current balance are one as-of-June-2026 state per loan, not a monthly history.
+  - Delinquency does not depend on loan age, FICO or LTV.
+  example_questions: ['What were HELOC originations by state, this quarter vs last?', Show 30/60/90-day delinquency
+      rates by loan vintage., Compare average loan size and rate across mortgage vs HELOC., 'Which markets have
+      the highest indirect auto loan volume?']
+  tags: [consumer-lending, credit]
+  columns:
+  - name: loan_id
+    label: Loan ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate key of the loan, 1-200000, numbered by product block.
+    synonyms: [loan number]
+    nullable: false
+    range: {min: 1, max: 200000}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: origination_date
+    label: Origination Date
+    data_type: DATE
+    logical_type: date
+    semantic_role: foreign_key
+    description: >-
+      Date the loan was booked (any day 2023-07-01 .. 2026-06-30); joins dim_date.date_id.
+    synonyms: [booking date, funded date]
+    nullable: false
+    range: {min: '2023-07-01', max: '2026-06-30'}
+    distinct_count: 1096
+    references: {table: dim_date, column: date_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Loan Origination]
+    quality_checks: [not_null, relationships]
+  - name: customer_id
+    label: Customer ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Borrower; joins dim_customer.customer_id. Always a consumer customer (1-50000) from the booking branch's region;
+      48,187 distinct borrowers.
+    synonyms: []
+    nullable: false
+    references: {table: dim_customer, column: customer_id}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: branch_id
+    label: Branch ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Branch that booked the loan; joins dim_branch.branch_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_branch, column: branch_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: market_id
+    label: Market ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Market of the booking branch, denormalized; joins dim_market.market_id and always equals dim_branch.market_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_market, column: market_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: product_id
+    label: Product ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Loan product; joins dim_product.product_id. Only products 5-10 (consumer lending) occur.
+    synonyms: []
+    nullable: false
+    references: {table: dim_product, column: product_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: loan_amount
+    label: Loan Amount
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Original principal of the loan in USD. Additive: sum for originated volume over any period.
+    synonyms: [originated amount, principal, loan size]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 4995.18, max: 1545665.32}
+    classification: *id001
+    glossary_terms: [Loan Origination]
+    quality_checks: [not_null]
+    derivation: >-
+      Lognormal around the product mean (30-yr $285K, 15-yr $240K, HELOC $78K, HE loan $46K, auto $32K, marine/RV
+      $61K).
+  - name: current_balance
+    label: Current Balance
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Outstanding principal as of June 2026, in USD. Additive across loans, but a single as-of value per loan: there
+      is no balance history, so do not filter it by month expecting historical balances.
+    synonyms: [outstanding balance, unpaid principal balance, UPB]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 4308.34, max: 1513463.96}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      loan_amount x (1 - min(0.8, 0.5 x age_months / term_months)): a simple amortization proxy.
+    caveats: [As of 2026-06 only.]
+  - name: interest_rate_pct
+    label: Interest Rate (%)
+    data_type: FLOAT64
+    logical_type: percent
+    semantic_role: measure
+    description: >-
+      Note rate in percentage points (6.39 = 6.39%). Average it (simple average across loans, as the model does);
+      never sum.
+    synonyms: [rate, note rate, APR]
+    unit: pct
+    format: '0.00'
+    aggregation: avg
+    additivity: non_additive
+    nullable: false
+    range: {min: 4.476, max: 10.144}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Product mean rate + 0.0018 per month since 2023-07 + N(0, 0.35), clipped to 2-18.
+  - name: term_months
+    label: Term (months)
+    data_type: INT64
+    logical_type: integer
+    semantic_role: attribute
+    description: >-
+      Contractual term in months, fixed by product.
+    synonyms: []
+    unit: months
+    nullable: false
+    allowed_values:
+    - {value: 72, meaning: Indirect auto}
+    - {value: 120, meaning: 'HELOC, home equity loan, marine & RV'}
+    - {value: 180, meaning: 15-year fixed mortgage}
+    - {value: 360, meaning: 30-year fixed mortgage}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: fico_band
+    label: FICO Band
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Borrower credit-score band at origination. Drawn independently of delinquency in this data.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: 760+, meaning: 30% of loans}
+    - {value: 720-759, meaning: 28%}
+    - {value: 680-719, meaning: 22%}
+    - {value: 640-679, meaning: 14%}
+    - {value: <640, meaning: 6%}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: [FICO Band]
+    quality_checks: [not_null]
+    caveats: [FICO band does not drive delinquency in the generator.]
+  - name: ltv
+    label: Loan-to-Value
+    data_type: FLOAT64
+    logical_type: ratio
+    semantic_role: measure
+    description: >-
+      Loan-to-value at origination as a fraction (0.72 = 72%). Average it, never sum.
+    synonyms: [LTV]
+    unit: ratio
+    format: '0.00'
+    aggregation: avg
+    additivity: non_additive
+    nullable: false
+    range: {min: 0.25, max: 0.97}
+    classification: *id001
+    glossary_terms: [Loan-to-Value]
+    quality_checks: [not_null]
+    derivation: >-
+      N(0.72, 0.12) clipped to 0.25-0.97 for every product, including unsecured-style auto.
+  - name: vintage
+    label: Vintage
+    data_type: STRING
+    logical_type: text
+    semantic_role: attribute
+    description: >-
+      Origination year-month 'YYYY-MM' (36 values), the cohort used for vintage delinquency analysis. 2024-01..2024-06
+      is the planted bad vintage.
+    synonyms: [cohort, origination month]
+    nullable: false
+    example_values: [2023-07, 2024-04, 2026-06]
+    distinct_count: 36
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Loan Vintage]
+    quality_checks: [not_null]
+    derivation: >-
+      Formatted from origination_date.
+  - name: delinquency_status
+    label: Delinquency Status
+    data_type: STRING
+    logical_type: category
+    semantic_role: attribute
+    description: >-
+      Delinquency bucket as of June 2026.
+    synonyms: []
+    nullable: false
+    allowed_values:
+    - {value: Current, meaning: 'Not past due (186,015 loans)'}
+    - {value: 30 DPD, meaning: '30-59 days past due (6,082)'}
+    - {value: 60 DPD, meaning: '60-89 days past due (3,364)'}
+    - {value: 90+ DPD, meaning: '90 or more days past due (4,539)'}
+    classification: {pii: none, sensitivity: confidential}
+    glossary_terms: [Delinquency]
+    quality_checks: [not_null]
+    derivation: >-
+      Random draw against product base probabilities (auto highest), x2.6 for 2024-H1 vintages; loans with current_balance
+      <= 20% of amount + 1 forced to Current.
+    caveats:
+    - 'Assigned regardless of loan age: some loans booked in May-June 2026 are already 90+ DPD.'
+  - name: days_past_due
+    label: Days Past Due
+    data_type: INT64
+    logical_type: duration
+    semantic_role: measure
+    description: >-
+      Days past due as of June 2026: 0 when Current, 30-59, 60-89 or 90-150 by bucket. Average or bucket it; summing
+      has no meaning.
+    synonyms: [DPD]
+    unit: days
+    format: '#,##0'
+    aggregation: avg
+    additivity: non_additive
+    nullable: false
+    range: {min: 0, max: 150}
+    classification: *id001
+    glossary_terms: [Delinquency]
+    quality_checks: [not_null]
+  - name: is_delinquent
+    label: Is Delinquent
+    data_type: INT64
+    logical_type: integer
+    semantic_role: measure
+    description: >-
+      1 when delinquency_status is not 'Current', else 0. An SML calculated column summed by the Delinquent Loan
+      Count metric; not in the warehouse table.
+    synonyms: []
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      SML dataset fact_loan_origination calculated column.
+    derived: true
+    expression: CASE WHEN fact_loan_origination.delinquency_status <> 'Current' THEN 1 ELSE 0 END
+  - name: is_30_dpd
+    label: Is 30 DPD
+    data_type: INT64
+    logical_type: integer
+    semantic_role: measure
+    description: >-
+      1 when delinquency_status = '30 DPD', else 0. SML calculated column.
+    synonyms: []
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      SML dataset fact_loan_origination calculated column.
+    derived: true
+    expression: CASE WHEN fact_loan_origination.delinquency_status = '30 DPD' THEN 1 ELSE 0 END
+  - name: is_60_dpd
+    label: Is 60 DPD
+    data_type: INT64
+    logical_type: integer
+    semantic_role: measure
+    description: >-
+      1 when delinquency_status = '60 DPD', else 0. SML calculated column.
+    synonyms: []
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      SML dataset fact_loan_origination calculated column.
+    derived: true
+    expression: CASE WHEN fact_loan_origination.delinquency_status = '60 DPD' THEN 1 ELSE 0 END
+  - name: is_90_dpd
+    label: Is 90+ DPD
+    data_type: INT64
+    logical_type: integer
+    semantic_role: measure
+    description: >-
+      1 when delinquency_status = '90+ DPD', else 0. SML calculated column.
+    synonyms: []
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      SML dataset fact_loan_origination calculated column.
+    derived: true
+    expression: CASE WHEN fact_loan_origination.delinquency_status = '90+ DPD' THEN 1 ELSE 0 END
+- name: fact_payment_transaction
+  label: Commercial Payments Activity
+  role: fact
+  fact_type: transaction
+  grain: one row per commercial client x payments product x month
+  description: >-
+    Monthly commercial payments activity: for each commercial client and each payments product it uses, the month's
+    transaction count, dollar volume and fee revenue. 538,223 rows for 5,963 active clients over 36 months; $1.87B
+    fee revenue on $5.69T volume. All measures are additive flows. Despite the table name, rows are monthly aggregates,
+    not individual transactions.
+  business_purpose: >-
+    Commercial Payments / treasury management: fee revenue and growth by product, industry vertical and client (stories
+    C1-C4).
+  synonyms: [payments, treasury management, TM activity]
+  primary_key: [payment_id]
+  natural_key: [activity_month, customer_id, product_id]
+  row_count: 538223
+  time_column: activity_month
+  refresh_cadence: monthly (simulated)
+  lineage:
+    source_file: data/fact_payment_transaction.csv
+    generator: data/_facts.py::build_payment_transaction
+    method: >-
+      75% of commercial clients use payments; each takes 1 + Poisson(1.8) products by adoption weight and generates
+      monthly activity from max(acquisition, 2023-07) with product growth, vertical multipliers (Healthcare 1.7,
+      Technology 1.6) and 12 marquee clients at 9x.
+  known_limitations:
+  - Monthly client x product aggregates; no individual transactions.
+  - 'No branch or market: geography only through the client.'
+  example_questions:
+  - Show commercial payments fee revenue by product and industry vertical, YTD.
+  - Which treasury / payment products are growing fastest year-over-year?
+  - What is payments revenue growth year-over-year?
+  - Who are our top fee-income commercial clients this quarter?
+  tags: [commercial-payments]
+  columns:
+  - name: payment_id
+    label: Payment Row ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate row number, 1-538223; one per client x product x month, not per transaction.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 538223}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: activity_month
+    label: Activity Month
+    data_type: DATE
+    logical_type: date
+    semantic_role: foreign_key
+    description: >-
+      Month of activity, stored as the 1st of the month (2023-07-01 .. 2026-06-01); joins dim_date.date_id.
+    synonyms: []
+    nullable: false
+    range: {min: '2023-07-01', max: '2026-06-01'}
+    distinct_count: 36
+    references: {table: dim_date, column: date_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: customer_id
+    label: Customer ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Commercial client; joins dim_customer.customer_id (50001-58000). The only geography path for payments is the
+      client's region and state.
+    synonyms: []
+    nullable: false
+    references: {table: dim_customer, column: customer_id}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: [Active Payments Client]
+    quality_checks: [not_null, relationships]
+  - name: product_id
+    label: Product ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Payments product; joins dim_product.product_id. Only products 11-18 occur.
+    synonyms: []
+    nullable: false
+    references: {table: dim_product, column: product_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: transaction_count
+    label: Transaction Count
+    data_type: INT64
+    logical_type: count
+    semantic_role: measure
+    description: >-
+      Number of payment transactions in the month. Additive.
+    synonyms: [transactions, items]
+    unit: transactions
+    format: '#,##0'
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 3, max: 373143}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      Product base monthly transactions x client scale (lognormal) x vertical multiplier x 9 for marquee clients
+      x U(0.6,1.4), grown monthly at the product rate with seasonality and U(0.9,1.1) noise.
+  - name: payment_volume_usd
+    label: Payment Volume
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Dollar value of the month's transactions in USD. Additive.
+    synonyms: [volume, dollar volume]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 32875.86, max: 970172863.18}
+    classification: *id001
+    glossary_terms: [Payment Volume]
+    quality_checks: [not_null]
+    derivation: >-
+      transactions x product average ticket (card $320 ... liquidity & sweep $250,000).
+  - name: fee_revenue_usd
+    label: Fee Revenue
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Fees earned on the month's transactions in USD. Additive: sum over any period.
+    synonyms: [fees, fee income, payments revenue, TM revenue]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 15.03, max: 78726.35}
+    classification: *id001
+    glossary_terms: [Treasury Management Fee Revenue]
+    quality_checks: [not_null]
+    derivation: >-
+      transactions x product fee per transaction (ACH $0.18 ... liquidity & sweep $120); product growth from 3%/yr
+      (lockbox) to 34%/yr (RTP).
+- name: fact_loan_facility_snapshot
+  label: Commercial Facility Snapshot
+  role: fact
+  fact_type: periodic_snapshot
+  grain: one row per CRE / middle-market facility x month (snapshot dated the 1st)
+  description: >-
+    Monthly snapshot of the bank's 8,000 commercial real estate and middle-market (C&I, equipment) loan facilities
+    from booking to 2026-06-01: commitment, outstanding and undrawn balances, the month's interest income, the facility's
+    net interest margin in basis points, and its risk rating with a non-performing flag. 244,072 rows; June 2026
+    commitments $91.4B and outstandings $69.4B. Balances are semi-additive, interest income is additive and nim_bps
+    is a ratio.
+  business_purpose: >-
+    CRE + Middle Market: commitments and outstandings by sector and region, credit-quality mix, non-performing trends
+    and margin by product (stories D1, D2).
+  synonyms: [commercial loans, CRE, C&I, facilities, loan facilities]
+  primary_key: [facility_snapshot_id]
+  natural_key: [facility_id, snapshot_date]
+  row_count: 244072
+  time_column: snapshot_date
+  refresh_cadence: monthly (simulated)
+  lineage:
+    source_file: data/fact_loan_facility_snapshot.csv
+    generator: data/_facts.py::build_facility_snapshot
+    method: >-
+      8,000 facilities (68% pre-existing at 2023-07, the rest booked during the window) with product, client, commitment,
+      utilization, yield and starting risk grade; one row per month to 2026-06. 22% of Real Estate-vertical CRE
+      Term/Bridge facilities migrate to Special Mention in 2026-01 and Substandard from 2026-04.
+  known_limitations:
+  - NIM is fixed per facility.
+  - 'No charge-offs, payoffs or maturities: facilities persist to the window end.'
+  example_questions:
+  - Show loan commitments and outstandings by sector and region.
+  - What is the credit-quality mix of the portfolio?
+  - Which sectors have rising non-performing balances?
+  - Show net interest margin by loan type over the last 8 quarters.
+  tags: [cre, middle-market, credit, semi-additive]
+  columns:
+  - name: facility_snapshot_id
+    label: Facility Snapshot ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: key
+    description: >-
+      Surrogate row number, 1-244072.
+    synonyms: []
+    nullable: false
+    range: {min: 1, max: 244072}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, unique]
+  - name: snapshot_date
+    label: Snapshot Date
+    data_type: DATE
+    logical_type: date
+    semantic_role: foreign_key
+    description: >-
+      Month of the snapshot, stored as the 1st (2023-07-01 .. 2026-06-01); joins dim_date.date_id. 2026-06-01 is
+      current.
+    synonyms: []
+    nullable: false
+    range: {min: '2023-07-01', max: '2026-06-01'}
+    distinct_count: 36
+    references: {table: dim_date, column: date_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Snapshot Balance]
+    quality_checks: [not_null, relationships]
+  - name: facility_id
+    label: Facility ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: attribute
+    description: >-
+      Degenerate key of the loan facility, 1-8000; constant across its monthly rows. Count distinct for facility
+      counts; all 8,000 exist at 2026-06-01.
+    synonyms: [facility, loan number, deal]
+    nullable: false
+    range: {min: 1, max: 8000}
+    distinct_count: 8000
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null]
+  - name: customer_id
+    label: Customer ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Commercial borrower; joins dim_customer.customer_id (5,026 distinct clients). The region and industry axis
+      for this fact.
+    synonyms: []
+    nullable: false
+    references: {table: dim_customer, column: customer_id}
+    classification: {pii: indirect, sensitivity: confidential}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: product_id
+    label: Product ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Facility product; joins dim_product.product_id. Only products 19-24 occur.
+    synonyms: []
+    nullable: false
+    references: {table: dim_product, column: product_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: lob_id
+    label: Line of Business ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Line of business of the facility, 4 = Commercial Real Estate or 5 = Middle Market Lending; joins dim_line_of_business.lob_id
+      and always matches dim_product.lob_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_line_of_business, column: lob_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: []
+    quality_checks: [not_null, relationships]
+  - name: risk_rating_id
+    label: Risk Rating ID
+    data_type: INT64
+    logical_type: identifier
+    semantic_role: foreign_key
+    description: >-
+      Risk grade of the facility at the snapshot; joins dim_risk_rating.risk_rating_id.
+    synonyms: []
+    nullable: false
+    references: {table: dim_risk_rating, column: risk_rating_id}
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Risk Rating]
+    quality_checks: [not_null, relationships]
+  - name: commitment_amount
+    label: Commitment Amount
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Committed facility limit in USD, constant over the facility's life. Semi-additive: sum across facilities for
+      one snapshot only.
+    synonyms: [commitments, limit]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 661127.1, max: 125582133.84}
+    distinct_count: 8000
+    classification: *id001
+    glossary_terms: [Commitment]
+    quality_checks: [not_null]
+    derivation: >-
+      Lognormal around the product mean (construction $18M ... equipment $3.2M).
+  - name: outstanding_balance
+    label: Outstanding Balance
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Drawn balance at the snapshot in USD. Semi-additive: sum across facilities for one snapshot only.
+    synonyms: [outstandings, drawn, exposure]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 221160.1, max: 88819981.97}
+    classification: *id001
+    glossary_terms: [Outstanding Balance]
+    quality_checks: [not_null]
+    derivation: >-
+      commitment x utilization (product mean, e.g. CRE term 94%, revolver 45%; construction ramps over 12 months)
+      + N(0, 0.02) monthly noise.
+  - name: undrawn_amount
+    label: Undrawn Amount
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Commitment minus outstanding, floored at 0, in USD. Semi-additive.
+    synonyms: [unused commitment, availability]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    range: {min: 0.0, max: 114421077.9}
+    classification: *id001
+    glossary_terms: [Undrawn Amount]
+    quality_checks: [not_null]
+    derivation: >-
+      max(0, commitment_amount - outstanding_balance).
+  - name: interest_income_mtd
+    label: Interest Income
+    data_type: NUMERIC
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      Interest earned on the facility for the snapshot month in USD; each row is one full month, additive over periods.
+    synonyms: [interest income, loan interest]
+    unit: USD
+    format: $#,##0
+    aggregation: sum
+    additivity: additive
+    nullable: false
+    range: {min: 1664.15, max: 563149.4}
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      outstanding_balance x facility yield / 12.
+  - name: nim_bps
+    label: Net Interest Margin (bps)
+    data_type: FLOAT64
+    logical_type: ratio
+    semantic_role: measure
+    description: >-
+      Facility yield minus the 4.1% cost of funds, in basis points; fixed for the facility's life. Average it (unweighted
+      across facility rows, as the model does); never sum.
+    synonyms: [NIM, margin, spread]
+    unit: bps
+    format: '#,##0'
+    aggregation: avg
+    additivity: non_additive
+    nullable: false
+    range: {min: 57.3, max: 717.5}
+    classification: *id001
+    glossary_terms: [Net Interest Margin]
+    quality_checks: [not_null]
+    derivation: >-
+      (yield - 0.041) x 10000, yield ~ N(product yield, 0.006): bridge 9.5%, construction 8.2%, revolver 7.8%, C&I
+      term 7.2%, equipment 7.0%, CRE term 6.8%.
+    caveats:
+    - Constant per facility, so NIM trends over time reflect mix only and are flat (~345 bps).
+  - name: is_nonperforming
+    label: Is Non-performing
+    data_type: BOOL
+    logical_type: boolean
+    semantic_role: flag
+    description: >-
+      TRUE when the facility's grade at the snapshot is Substandard or Doubtful; equals dim_risk_rating.is_nonperforming
+      for its risk_rating_id.
+    synonyms: [NPL flag]
+    nullable: false
+    classification: {pii: none, sensitivity: internal}
+    glossary_terms: [Non-performing Loan]
+    quality_checks: [not_null]
+  - name: nonperforming_outstanding
+    label: Non-performing Outstanding
+    data_type: FLOAT64
+    logical_type: currency
+    semantic_role: measure
+    description: >-
+      outstanding_balance when is_nonperforming, else 0. SML calculated column behind the Nonperforming Balance
+      metric; semi-additive; not in the warehouse table.
+    synonyms: []
+    unit: USD
+    aggregation: sum
+    additivity: semi_additive
+    nullable: false
+    classification: *id001
+    glossary_terms: []
+    quality_checks: [not_null]
+    derivation: >-
+      SML dataset fact_loan_facility_snapshot calculated column.
+    derived: true
+    expression: CASE WHEN fact_loan_facility_snapshot.is_nonperforming THEN fact_loan_facility_snapshot.outstanding_balance
+      ELSE 0 END
+relationships:
+- name: deposit_to_date
+  from: {table: fact_deposit_snapshot, columns: [snapshot_date]}
+  to: {table: dim_date, columns: [date_id]}
+  cardinality: many_to_one
+  role: snapshot_date
+  join_condition: ''
+  description: >-
+    Each deposit snapshot row falls on one calendar day (the 1st of its month).
+- name: deposit_to_branch
+  from: {table: fact_deposit_snapshot, columns: [branch_id]}
+  to: {table: dim_branch, columns: [branch_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each deposit row belongs to one branch; the region path for deposits.
+- name: deposit_to_market
+  from: {table: fact_deposit_snapshot, columns: [market_id]}
+  to: {table: dim_market, columns: [market_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Denormalized market of the branch; identical to going through dim_branch. The SML model does not join it (it
+    reaches market via the branch).
+- name: deposit_to_product
+  from: {table: fact_deposit_snapshot, columns: [product_id]}
+  to: {table: dim_product, columns: [product_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each deposit row is one of the four deposit products.
+- name: loan_to_date
+  from: {table: fact_loan_origination, columns: [origination_date]}
+  to: {table: dim_date, columns: [date_id]}
+  cardinality: many_to_one
+  role: origination_date
+  join_condition: ''
+  description: >-
+    Each loan joins the calendar on its booking date.
+- name: loan_to_customer
+  from: {table: fact_loan_origination, columns: [customer_id]}
+  to: {table: dim_customer, columns: [customer_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each loan has one consumer borrower.
+- name: loan_to_branch
+  from: {table: fact_loan_origination, columns: [branch_id]}
+  to: {table: dim_branch, columns: [branch_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each loan was booked at one branch.
+- name: loan_to_market
+  from: {table: fact_loan_origination, columns: [market_id]}
+  to: {table: dim_market, columns: [market_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Denormalized market of the booking branch; identical to going through dim_branch. Not joined in the SML model.
+- name: loan_to_product
+  from: {table: fact_loan_origination, columns: [product_id]}
+  to: {table: dim_product, columns: [product_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each loan is one consumer lending product.
+- name: payment_to_date
+  from: {table: fact_payment_transaction, columns: [activity_month]}
+  to: {table: dim_date, columns: [date_id]}
+  cardinality: many_to_one
+  role: activity_month
+  join_condition: ''
+  description: >-
+    Each payments row joins the calendar on the 1st of its activity month.
+- name: payment_to_customer
+  from: {table: fact_payment_transaction, columns: [customer_id]}
+  to: {table: dim_customer, columns: [customer_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each payments row belongs to one commercial client; the only geography path for payments.
+- name: payment_to_product
+  from: {table: fact_payment_transaction, columns: [product_id]}
+  to: {table: dim_product, columns: [product_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each payments row is one payments product.
+- name: facility_to_date
+  from: {table: fact_loan_facility_snapshot, columns: [snapshot_date]}
+  to: {table: dim_date, columns: [date_id]}
+  cardinality: many_to_one
+  role: snapshot_date
+  join_condition: ''
+  description: >-
+    Each facility snapshot row falls on the 1st of its month.
+- name: facility_to_customer
+  from: {table: fact_loan_facility_snapshot, columns: [customer_id]}
+  to: {table: dim_customer, columns: [customer_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each facility has one commercial borrower; region and industry come from here.
+- name: facility_to_product
+  from: {table: fact_loan_facility_snapshot, columns: [product_id]}
+  to: {table: dim_product, columns: [product_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each facility is one CRE or middle-market product.
+- name: facility_to_line_of_business
+  from: {table: fact_loan_facility_snapshot, columns: [lob_id]}
+  to: {table: dim_line_of_business, columns: [lob_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each facility belongs to Commercial Real Estate or Middle Market Lending.
+- name: facility_to_risk_rating
+  from: {table: fact_loan_facility_snapshot, columns: [risk_rating_id]}
+  to: {table: dim_risk_rating, columns: [risk_rating_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    The facility's risk grade at that snapshot; can change month to month.
+- name: branch_to_market
+  from: {table: dim_branch, columns: [market_id]}
+  to: {table: dim_market, columns: [market_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each branch sits in one metro market (the Branch Geography snowflake).
+- name: product_to_line_of_business
+  from: {table: dim_product, columns: [lob_id]}
+  to: {table: dim_line_of_business, columns: [lob_id]}
+  cardinality: many_to_one
+  role: ''
+  join_condition: ''
+  description: >-
+    Each product is sold by one line of business.
+hierarchies:
+- name: Calendar
+  table: dim_date
+  description: >-
+    Year > Quarter > Month > Day, shared by all four facts (SML Date Hierarchy). Monthly facts sit on day 1 of each
+    month.
+  levels:
+  - {name: Year, column: year_num}
+  - {name: Quarter, column: quarter_name}
+  - {name: Month, column: year_month}
+  - {name: Day, column: date_id}
+- name: Branch Geography
+  table: dim_branch
+  description: >-
+    Region > State > Market > Branch, with the top three levels from dim_market (SML Branch Geography Hierarchy).
+    Used by deposits and consumer loans.
+  levels:
+  - {name: Region, column: dim_market.region}
+  - {name: State, column: dim_market.state}
+  - {name: Market, column: dim_market.market_name}
+  - {name: Branch, column: dim_branch.branch_name}
+- name: Product
+  table: dim_product
+  description: >-
+    Line of Business > Product Category > Product, used by every fact.
+  levels:
+  - {name: Line of Business, column: line_of_business}
+  - {name: Product Category, column: product_category}
+  - {name: Product, column: product_name}
+- name: Line of Business
+  table: dim_line_of_business
+  description: >-
+    Bank Segment > Line of Business. Joined directly only by the facility fact.
+  levels:
+  - {name: Bank Segment, column: segment}
+  - {name: Line of Business, column: lob_name}
+- name: Customer
+  table: dim_customer
+  description: >-
+    Customer Type > Customer Segment > Customer.
+  levels:
+  - {name: Customer Type, column: customer_type}
+  - {name: Customer Segment, column: segment}
+  - {name: Customer, column: customer_name}
+- name: Customer Geography
+  table: dim_customer
+  description: >-
+    Customer Region > Customer State: the geography of commercial payments and facilities.
+  levels:
+  - {name: Region, column: region}
+  - {name: State, column: state}
+- name: Industry Vertical
+  table: dim_customer
+  description: >-
+    Single-level industry vertical of commercial clients.
+  levels:
+  - {name: Industry Vertical, column: industry_vertical}
+- name: Risk Rating
+  table: dim_risk_rating
+  description: >-
+    Regulatory Class > Rating Grade.
+  levels:
+  - {name: Regulatory Class, column: regulatory_class}
+  - {name: Rating Grade, column: rating_grade}
+- name: Deposit Segment
+  table: fact_deposit_snapshot
+  description: >-
+    Degenerate single-level segment of the deposit fact.
+  levels:
+  - {name: Deposit Segment, column: customer_segment}
+metrics:
+- name: eom_balance
+  label: EOM Balance
+  type: semi_additive
+  description: >-
+    Total deposit balance at a snapshot: the sum of eom_balance across branches, products and segments for one snapshot_date;
+    for a quarter or year, the last snapshot in it. June 2026: $117.53B.
+  expression: SUM(fact_deposit_snapshot.eom_balance)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_deposit_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: &id002 [dim_date.date_id, dim_date.year_month, dim_date.quarter_name, dim_date.year_num, dim_market.region,
+    dim_market.state, dim_market.market_name, dim_branch.branch_name, dim_branch.branch_type, dim_product.product_name,
+    dim_product.product_category, dim_product.line_of_business, fact_deposit_snapshot.customer_segment]
+  synonyms: [deposits, deposit balance, total deposits]
+  glossary_terms: [Deposit Balance]
+  nlqs: [NLQ-A1, NLQ-A2, NLQ-A3, NLQ-X1, NLQ-X2]
+  caveats: [AtScale metric 'EOM Balance'.]
+- name: average_daily_balance
+  label: Average Daily Balance
+  type: semi_additive
+  description: >-
+    Sum of avg_daily_balance across rows for one snapshot; last snapshot for longer periods.
+  expression: SUM(fact_deposit_snapshot.avg_daily_balance)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_deposit_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [ADB]
+  glossary_terms: [Average Daily Balance]
+  nlqs: []
+  caveats: [AtScale metric 'Average Daily Balance'.]
+- name: deposit_account_count
+  label: Deposit Account Count
+  type: semi_additive
+  description: >-
+    Open deposit accounts at a snapshot (sum of account_count for one snapshot_date). June 2026: 15,201,350.
+  expression: SUM(fact_deposit_snapshot.account_count)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_deposit_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: accounts
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [accounts, open accounts]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Deposit Account Count'.]
+- name: accounts_opened
+  label: Accounts Opened
+  type: simple
+  description: >-
+    Deposit accounts opened in the period; additive over months.
+  expression: SUM(fact_deposit_snapshot.accounts_opened)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: accounts
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [new accounts]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Accounts Opened'.]
+- name: accounts_closed
+  label: Accounts Closed
+  type: simple
+  description: >-
+    Deposit accounts closed in the period (attrition); additive over months. Last quarter (2026-04..06) Pacific
+    / Mass Market: 215,755.
+  expression: SUM(fact_deposit_snapshot.accounts_closed)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: accounts
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [closures, attrition]
+  glossary_terms: [Deposit Attrition]
+  nlqs: [NLQ-A4]
+  caveats: [AtScale metric 'Accounts Closed'.]
+- name: deposit_closure_rate
+  label: Deposit Closure Rate
+  type: ratio
+  description: >-
+    Monthly attrition rate: accounts closed divided by open accounts, as a ratio of sums over the same rows. 0.8%
+    a month normally; 4.3% for Pacific Mass Market from 2026-03. For a multi-month period divide total closures
+    by the sum of monthly account counts (average monthly rate).
+  expression: SUM(fact_deposit_snapshot.accounts_closed) / SUM(fact_deposit_snapshot.account_count)
+  numerator: SUM(fact_deposit_snapshot.accounts_closed)
+  denominator: SUM(fact_deposit_snapshot.account_count)
+  base_table: fact_deposit_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [attrition rate, churn rate]
+  glossary_terms: [Deposit Attrition]
+  nlqs: [NLQ-A4]
+  caveats: [Not in the SML model; defined here for the attrition story.]
+- name: interest_expense
+  label: Interest Expense
+  type: simple
+  description: >-
+    Interest paid on deposits; monthly flow, additive over periods.
+  expression: SUM(fact_deposit_snapshot.interest_expense_mtd)
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [deposit interest expense]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Interest Expense'.]
+- name: deposit_mix_share_pct
+  label: Deposit Mix Share
+  type: derived
+  description: >-
+    A group's share of total deposits at one snapshot: its EOM Balance divided by the EOM Balance of all groups
+    at the same snapshot. June 2026 by segment: Mass Market 43.7%, Mass Affluent 30.7%, Private / HNW 17.7%, Small
+    Business 7.9%.
+  expression: '{{eom_balance}} / SUM({{eom_balance}}) OVER ()'
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [deposit mix, share of deposits]
+  glossary_terms: [Deposit Mix]
+  nlqs: [NLQ-A3]
+  caveats: [Not in the SML model; window-share in the smoke test.]
+- name: eom_balance_prior_year
+  label: EOM Balance Prior Year
+  type: derived
+  description: >-
+    EOM Balance at the same period one year earlier (same month's snapshot a year back).
+  expression: '{{eom_balance}} evaluated at snapshot_date - INTERVAL ''1'' YEAR'
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_deposit_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [prior-year deposits]
+  glossary_terms: [Deposit Balance, Year-over-Year Growth]
+  nlqs: []
+  caveats:
+  - AtScale calculation 'EOM Balance Prior Year' (ParallelPeriod on the Date Hierarchy Year level).
+- name: eom_balance_yoy_growth_pct
+  label: EOM Balance YoY Growth %
+  type: derived
+  description: >-
+    Year-over-year deposit growth: (EOM Balance - EOM Balance Prior Year) / EOM Balance Prior Year. June 2026 vs
+    June 2025: Rocky Mountains +28.3%, Great Lakes +5.0%, Northeast +4.5%, Pacific -1.6%.
+  expression: ({{eom_balance}} - {{eom_balance_prior_year}}) / {{eom_balance_prior_year}}
+  numerator: ''
+  denominator: ''
+  base_table: fact_deposit_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id002
+  synonyms: [deposit growth, YoY deposit growth]
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: [NLQ-A2]
+  caveats: [AtScale calculation 'EOM Balance YoY Growth %'.]
+- name: loan_amount_originated
+  label: Loan Amount Originated
+  type: simple
+  description: >-
+    Original principal of loans booked in the period; additive. $26.96B over the window.
+  expression: SUM(fact_loan_origination.loan_amount)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: &id003 [dim_date.date_id, dim_date.year_month, dim_date.quarter_name, dim_date.year_num, dim_market.region,
+    dim_market.state, dim_market.market_name, dim_branch.branch_name, dim_product.product_name, dim_product.product_category,
+    dim_product.line_of_business, dim_customer.segment, fact_loan_origination.vintage, fact_loan_origination.fico_band,
+    fact_loan_origination.delinquency_status]
+  synonyms: [originations, originated volume, production]
+  glossary_terms: [Loan Origination]
+  nlqs: [NLQ-B1, NLQ-B4]
+  caveats: [AtScale metric 'Loan Amount Originated'.]
+- name: current_loan_balance
+  label: Current Loan Balance
+  type: simple
+  description: >-
+    Outstanding principal as of June 2026 across loans; additive across loans, single as-of date. $25.79B total.
+  expression: SUM(fact_loan_origination.current_balance)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [consumer loan balance, UPB]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Current Loan Balance'., As of 2026-06 only; no history.]
+- name: loan_count
+  label: Loan Count
+  type: count
+  description: >-
+    Number of consumer loans booked (rows of fact_loan_origination).
+  expression: COUNT(fact_loan_origination.loan_id)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: count
+  additivity: additive
+  filters: []
+  unit: loans
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [number of loans, originations count, units]
+  glossary_terms: [Loan Origination]
+  nlqs: [NLQ-B1, NLQ-B2, NLQ-B3, NLQ-B4]
+  caveats: [AtScale metric 'Loan Count'.]
+- name: average_loan_size
+  label: Average Loan Size
+  type: ratio
+  description: >-
+    Average original principal per loan: Loan Amount Originated / Loan Count (ratio of sums, equal to AVG(loan_amount)).
+    30-yr mortgage $315,968; HELOC $88,451.
+  expression: SUM(fact_loan_origination.loan_amount) / COUNT(fact_loan_origination.loan_id)
+  numerator: SUM(fact_loan_origination.loan_amount)
+  denominator: COUNT(fact_loan_origination.loan_id)
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [avg loan size, average loan amount]
+  glossary_terms: [Loan Origination]
+  nlqs: [NLQ-B3]
+  caveats: [AtScale calculation 'Average Loan Size'.]
+- name: average_interest_rate
+  label: Average Interest Rate
+  type: derived
+  description: >-
+    Simple average note rate across loans, in percentage points; each loan counts once regardless of size (the SML
+    uses calculation_method average). 30-yr 6.39, HELOC 8.59.
+  expression: AVG(fact_loan_origination.interest_rate_pct)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: avg
+  additivity: non_additive
+  filters: []
+  unit: pct
+  format: '0.00'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [average rate, avg APR]
+  glossary_terms: []
+  nlqs: [NLQ-B3]
+  caveats: [AtScale metric 'Average Interest Rate'., Not balance-weighted.]
+- name: average_ltv
+  label: Average LTV
+  type: derived
+  description: >-
+    Simple average loan-to-value across loans (fraction).
+  expression: AVG(fact_loan_origination.ltv)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: avg
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: '0.00'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [avg LTV]
+  glossary_terms: [Loan-to-Value]
+  nlqs: []
+  caveats: [AtScale metric 'Average LTV'.]
+- name: delinquent_loan_count
+  label: Delinquent Loan Count
+  type: count
+  description: >-
+    Loans 30, 60 or 90+ days past due as of June 2026 (13,985 of 200,000).
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status <> 'Current' THEN 1 ELSE 0 END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: loans
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [delinquent loans, past-due loans]
+  glossary_terms: [Delinquency]
+  nlqs: [NLQ-B2]
+  caveats:
+  - AtScale metric 'Delinquent Loan Count'. Sums the is_delinquent calculated column.
+- name: dpd_30_loan_count
+  label: 30 DPD Loan Count
+  type: count
+  description: >-
+    Loans in the 30 DPD bucket as of June 2026.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '30 DPD' THEN 1 ELSE 0 END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: loans
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Delinquency]
+  nlqs: [NLQ-B2]
+  caveats: [AtScale metric '30 DPD Loan Count'.]
+- name: dpd_60_loan_count
+  label: 60 DPD Loan Count
+  type: count
+  description: >-
+    Loans in the 60 DPD bucket as of June 2026.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '60 DPD' THEN 1 ELSE 0 END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: loans
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Delinquency]
+  nlqs: [NLQ-B2]
+  caveats: [AtScale metric '60 DPD Loan Count'.]
+- name: dpd_90_loan_count
+  label: 90+ DPD Loan Count
+  type: count
+  description: >-
+    Loans 90 or more days past due as of June 2026.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '90+ DPD' THEN 1 ELSE 0 END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: loans
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Delinquency]
+  nlqs: [NLQ-B2]
+  caveats: [AtScale metric '90+ DPD Loan Count'.]
+- name: any_dpd_rate
+  label: Any-DPD Rate
+  type: ratio
+  description: >-
+    Share of loans delinquent (30/60/90+): Delinquent Loan Count / Loan Count, a ratio of sums. Portfolio 6.99%;
+    indirect auto 11.54% (highest); 2024-H1 vintages 14.66% vs 5.56% for the rest.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status <> 'Current' THEN 1 ELSE 0 END) / COUNT(fact_loan_origination.loan_id)
+  numerator: '{{delinquent_loan_count}}'
+  denominator: '{{loan_count}}'
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: [delinquency rate, past-due rate]
+  glossary_terms: [Any-DPD Rate]
+  nlqs: [NLQ-B2, NLQ-B4]
+  caveats: [AtScale calculation 'Any-DPD Rate'.]
+- name: dpd_30_rate
+  label: 30 DPD Rate
+  type: ratio
+  description: >-
+    Share of loans in the 30 DPD bucket: 30 DPD Loan Count / Loan Count.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '30 DPD' THEN 1 ELSE 0 END) / COUNT(fact_loan_origination.loan_id)
+  numerator: '{{dpd_30_loan_count}}'
+  denominator: '{{loan_count}}'
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Any-DPD Rate]
+  nlqs: [NLQ-B2]
+  caveats:
+  - Not an SML calculation; the smoke test computes it. In AtScale divide 30 DPD Loan Count by Loan Count.
+- name: dpd_60_rate
+  label: 60 DPD Rate
+  type: ratio
+  description: >-
+    Share of loans in the 60 DPD bucket: 60 DPD Loan Count / Loan Count.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '60 DPD' THEN 1 ELSE 0 END) / COUNT(fact_loan_origination.loan_id)
+  numerator: '{{dpd_60_loan_count}}'
+  denominator: '{{loan_count}}'
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Any-DPD Rate]
+  nlqs: [NLQ-B2]
+  caveats: [Not an SML calculation; the smoke test computes it.]
+- name: dpd_90_rate
+  label: 90+ DPD Rate
+  type: ratio
+  description: >-
+    Share of loans 90+ days past due: 90+ DPD Loan Count / Loan Count. 2024-H1 vintages 4.83% vs 1.79% for the rest.
+  expression: SUM(CASE WHEN fact_loan_origination.delinquency_status = '90+ DPD' THEN 1 ELSE 0 END) / COUNT(fact_loan_origination.loan_id)
+  numerator: '{{dpd_90_loan_count}}'
+  denominator: '{{loan_count}}'
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Any-DPD Rate]
+  nlqs: [NLQ-B2]
+  caveats: [AtScale calculation '90+ DPD Rate'.]
+- name: loan_amount_originated_prior_year
+  label: Loan Amount Originated Prior Year
+  type: derived
+  description: >-
+    Loan Amount Originated in the same period one year earlier.
+  expression: '{{loan_amount_originated}} evaluated at origination_date - INTERVAL ''1'' YEAR'
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: []
+  caveats: [AtScale calculation 'Loan Amount Originated Prior Year'.]
+- name: loan_amount_originated_yoy_growth_pct
+  label: Loan Amount Originated YoY Growth %
+  type: derived
+  description: >-
+    (Loan Amount Originated - prior year) / prior year.
+  expression: ({{loan_amount_originated}} - {{loan_amount_originated_prior_year}}) / {{loan_amount_originated_prior_year}}
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_origination
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id003
+  synonyms: []
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: []
+  caveats: [AtScale calculation 'Loan Amount Originated YoY Growth %'.]
+- name: fee_revenue
+  label: Fee Revenue
+  type: simple
+  description: >-
+    Payments and treasury-management fee revenue; additive over any period. $1.87B over the window; YTD 2026 $373.4M.
+  expression: SUM(fact_payment_transaction.fee_revenue_usd)
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: &id004 [dim_date.date_id, dim_date.year_month, dim_date.quarter_name, dim_date.year_num, dim_product.product_name,
+    dim_product.product_category, dim_product.line_of_business, dim_customer.customer_name, dim_customer.segment,
+    dim_customer.industry_vertical, dim_customer.revenue_band, dim_customer.region, dim_customer.state]
+  synonyms: [fees, fee income, payments revenue, TM fees]
+  glossary_terms: [Treasury Management Fee Revenue]
+  nlqs: [NLQ-C1, NLQ-C2, NLQ-C3, NLQ-C4]
+  caveats: [AtScale metric 'Fee Revenue'.]
+- name: payment_volume
+  label: Payment Volume
+  type: simple
+  description: >-
+    Dollar volume of payments; additive. $5.68T over the window.
+  expression: SUM(fact_payment_transaction.payment_volume_usd)
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [volume]
+  glossary_terms: [Payment Volume]
+  nlqs: []
+  caveats: [AtScale metric 'Payment Volume'.]
+- name: transaction_count
+  label: Transaction Count
+  type: simple
+  description: >-
+    Number of payment transactions; additive.
+  expression: SUM(fact_payment_transaction.transaction_count)
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: transactions
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [transactions]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Transaction Count'.]
+- name: active_client_count
+  label: Active Client Count
+  type: count
+  description: >-
+    Distinct commercial clients with payments activity in the slice (5,963 over the window). Count distinct: not
+    additive across periods or products.
+  expression: COUNT(DISTINCT fact_payment_transaction.customer_id)
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: count_distinct
+  additivity: non_additive
+  filters: []
+  unit: clients
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [active clients, payments clients]
+  glossary_terms: [Active Payments Client]
+  nlqs: []
+  caveats: [AtScale metric 'Active Client Count'.]
+- name: fee_revenue_ytd
+  label: Fee Revenue YTD
+  type: derived
+  description: >-
+    Fee Revenue from January 1 of the year through the current month. 2026 YTD (Jan-Jun): $373.4M.
+  expression: SUM(CASE WHEN fact_payment_transaction.activity_month >= DATE '2026-01-01' THEN fact_payment_transaction.fee_revenue_usd
+    END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [YTD fees]
+  glossary_terms: [Year-to-Date]
+  nlqs: [NLQ-C1]
+  caveats:
+  - AtScale calculation 'Fee Revenue YTD' (PeriodsToDate on Year); the expression shows the 2026 case.
+- name: fee_revenue_prior_year
+  label: Fee Revenue Prior Year
+  type: derived
+  description: >-
+    Fee Revenue in the same period one year earlier.
+  expression: '{{fee_revenue}} evaluated at activity_month - INTERVAL ''1'' YEAR'
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: []
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: [NLQ-C3]
+  caveats: [AtScale calculation 'Fee Revenue Prior Year'.]
+- name: fee_revenue_yoy_growth_pct
+  label: Fee Revenue YoY Growth %
+  type: derived
+  description: >-
+    (Fee Revenue - Fee Revenue Prior Year) / Fee Revenue Prior Year. Last 12 months vs prior 12: +16.8% ($723.4M
+    vs $619.2M); YTD 2026 vs YTD 2025: +16.5%.
+  expression: ({{fee_revenue}} - {{fee_revenue_prior_year}}) / {{fee_revenue_prior_year}}
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [payments revenue growth, fee growth]
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: [NLQ-C3]
+  caveats: [AtScale calculation 'Fee Revenue YoY Growth %'.]
+- name: fee_revenue_growth_vs_first_12mo_pct
+  label: Fee Revenue Growth vs First 12 Months
+  type: derived
+  description: >-
+    Window growth used for product rankings: fee revenue in the last 12 months (2025-07..2026-06) over the first
+    12 months (2023-07..2024-06), minus 1. Two years apart, so roughly double a YoY rate. Total +36.5%; Real-Time
+    Payments +109.4%, Commercial Card +72.6%.
+  expression: SUM(CASE WHEN fact_payment_transaction.activity_month >= DATE '2025-07-01' THEN fact_payment_transaction.fee_revenue_usd
+    END) / SUM(CASE WHEN fact_payment_transaction.activity_month < DATE '2024-07-01' THEN fact_payment_transaction.fee_revenue_usd
+    END) - 1
+  numerator: ''
+  denominator: ''
+  base_table: fact_payment_transaction
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id004
+  synonyms: [product growth, fastest-growing products]
+  glossary_terms: [Treasury Management Fee Revenue]
+  nlqs: [NLQ-C2]
+  caveats: [Not in the SML model; matches the C2 smoke test.]
+- name: commitment_amount
+  label: Commitment Amount
+  type: semi_additive
+  description: >-
+    Committed facility limits at a snapshot; last snapshot for longer periods. June 2026: $91.41B.
+  expression: SUM(fact_loan_facility_snapshot.commitment_amount)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_loan_facility_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: &id005 [dim_date.date_id, dim_date.year_month, dim_date.quarter_name, dim_date.year_num, dim_product.product_name,
+    dim_product.product_category, dim_product.line_of_business, dim_line_of_business.lob_name, dim_line_of_business.segment,
+    dim_risk_rating.regulatory_class, dim_risk_rating.rating_grade, dim_customer.industry_vertical, dim_customer.region,
+    dim_customer.segment, dim_customer.customer_name]
+  synonyms: [commitments]
+  glossary_terms: [Commitment]
+  nlqs: [NLQ-D1]
+  caveats: [AtScale metric 'Commitment Amount'.]
+- name: outstanding_balance
+  label: Outstanding Balance
+  type: semi_additive
+  description: >-
+    Drawn balances at a snapshot; last snapshot for longer periods. June 2026: $69.40B.
+  expression: SUM(fact_loan_facility_snapshot.outstanding_balance)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_loan_facility_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [outstandings, loans outstanding]
+  glossary_terms: [Outstanding Balance]
+  nlqs: [NLQ-D1, NLQ-D2, NLQ-X1, NLQ-X2]
+  caveats: [AtScale metric 'Outstanding Balance'.]
+- name: undrawn_amount
+  label: Undrawn Amount
+  type: semi_additive
+  description: >-
+    Undrawn commitment at a snapshot.
+  expression: SUM(fact_loan_facility_snapshot.undrawn_amount)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_loan_facility_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [unused commitments]
+  glossary_terms: [Undrawn Amount]
+  nlqs: []
+  caveats: [AtScale metric 'Undrawn Amount'.]
+- name: nonperforming_balance
+  label: Nonperforming Balance
+  type: semi_additive
+  description: >-
+    Outstanding balance of non-performing (Substandard or Doubtful) facilities at a snapshot. Real Estate vertical:
+    $421.6M (2025-12) to $1,440.7M (2026-06).
+  expression: SUM(CASE WHEN fact_loan_facility_snapshot.is_nonperforming THEN fact_loan_facility_snapshot.outstanding_balance
+    ELSE 0 END)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_loan_facility_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [NPL balance, non-performing loans]
+  glossary_terms: [Non-performing Loan]
+  nlqs: [NLQ-D3]
+  caveats:
+  - AtScale metric 'Nonperforming Balance'. Sums the nonperforming_outstanding calculated column.
+- name: npl_ratio
+  label: NPL Ratio
+  type: ratio
+  description: >-
+    Nonperforming Balance / Outstanding Balance at a snapshot (ratio of sums). Total book 4.71% (2025-12) to 6.12%
+    (2026-06).
+  expression: SUM(CASE WHEN fact_loan_facility_snapshot.is_nonperforming THEN fact_loan_facility_snapshot.outstanding_balance
+    ELSE 0 END) / SUM(fact_loan_facility_snapshot.outstanding_balance)
+  numerator: '{{nonperforming_balance}}'
+  denominator: '{{outstanding_balance}}'
+  base_table: fact_loan_facility_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.00%
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [NPL rate]
+  glossary_terms: [NPL Ratio]
+  nlqs: [NLQ-D3]
+  caveats: [AtScale calculation 'NPL Ratio'.]
+- name: risk_class_share_pct
+  label: Share of Outstandings
+  type: derived
+  description: >-
+    A risk grade's or class's share of outstanding balance at one snapshot. June 2026: Pass 84.2%, Criticized 9.7%,
+    Classified 6.2%.
+  expression: '{{outstanding_balance}} / SUM({{outstanding_balance}}) OVER ()'
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [credit quality mix, risk mix]
+  glossary_terms: [Regulatory Class, Risk Rating]
+  nlqs: [NLQ-D2]
+  caveats: [Not in the SML model; window-share in the smoke test.]
+- name: interest_income
+  label: Interest Income
+  type: simple
+  description: >-
+    Interest earned on commercial facilities; monthly flow, additive over periods.
+  expression: SUM(fact_loan_facility_snapshot.interest_income_mtd)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: additive
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [loan interest income]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Interest Income'.]
+- name: net_interest_margin_bps
+  label: Net Interest Margin (bps)
+  type: derived
+  description: >-
+    Unweighted average of nim_bps across facility snapshot rows in the slice: each facility-month counts once regardless
+    of balance, which is how the SML defines it (calculation_method average). By product: CRE Bridge 539, CRE Construction
+    410, C&I Revolving 367, C&I Term 310, Equipment Finance 289, CRE Term 271 bps; flat over time.
+  expression: AVG(fact_loan_facility_snapshot.nim_bps)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: avg
+  additivity: non_additive
+  filters: []
+  unit: bps
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [NIM, margin]
+  glossary_terms: [Net Interest Margin]
+  nlqs: [NLQ-D4]
+  caveats: [AtScale metric 'Net Interest Margin (bps)'., Not balance-weighted; a balance-weighted NIM would differ.]
+- name: facility_count
+  label: Facility Count
+  type: count
+  description: >-
+    Distinct facilities in the slice (8,000 at 2026-06-01). Count distinct; not additive across periods.
+  expression: COUNT(DISTINCT fact_loan_facility_snapshot.facility_id)
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: count_distinct
+  additivity: non_additive
+  filters: []
+  unit: facilities
+  format: '#,##0'
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: [number of facilities]
+  glossary_terms: []
+  nlqs: []
+  caveats: [AtScale metric 'Facility Count'.]
+- name: outstanding_balance_prior_year
+  label: Outstanding Balance Prior Year
+  type: derived
+  description: >-
+    Outstanding Balance at the same snapshot one year earlier.
+  expression: '{{outstanding_balance}} evaluated at snapshot_date - INTERVAL ''1'' YEAR'
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: sum
+  additivity: semi_additive
+  non_additive_dimension: {column: fact_loan_facility_snapshot.snapshot_date, window: last}
+  filters: []
+  unit: USD
+  format: $#,##0
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: []
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: []
+  caveats: [AtScale calculation 'Outstanding Balance Prior Year'.]
+- name: outstanding_balance_yoy_growth_pct
+  label: Outstanding Balance YoY Growth %
+  type: derived
+  description: >-
+    (Outstanding Balance - prior year) / prior year.
+  expression: ({{outstanding_balance}} - {{outstanding_balance_prior_year}}) / {{outstanding_balance_prior_year}}
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: *id005
+  synonyms: []
+  glossary_terms: [Year-over-Year Growth]
+  nlqs: []
+  caveats: [AtScale calculation 'Outstanding Balance YoY Growth %'.]
+- name: commercial_share_pct
+  label: Commercial Share
+  type: derived
+  description: >-
+    Commercial outstanding balance (by customer region) as a share of consumer deposits (by branch region) plus
+    commercial outstandings, at one snapshot. June 2026: Pacific 41.3%, Great Lakes 39.8%, Northeast 39.7%, Rocky
+    Mountains 26.5%. Compute each fact separately by region, then combine.
+  expression: '{{outstanding_balance}} / ({{outstanding_balance}} + {{eom_balance}})'
+  numerator: ''
+  denominator: ''
+  base_table: fact_loan_facility_snapshot
+  aggregation: none
+  additivity: non_additive
+  filters: []
+  unit: ratio
+  format: 0.0%
+  default_time_grain: month
+  valid_dimensions: [dim_customer.region, dim_branch.region, dim_date.year_month]
+  synonyms: [commercial mix, commercial vs consumer]
+  glossary_terms: [Commercial Share, Region]
+  nlqs: [NLQ-X2]
+  caveats:
+  - Not in the SML model; a cross-fact ratio. Region comes from dim_customer for facilities and dim_branch for deposits.
+nlqs:
+- id: NLQ-A1
+  question: Show total deposit balances by region and product for the last 12 months.
+  intent: >-
+    Month-by-month deposit balance trend for each region and deposit product.
+  metrics: [eom_balance]
+  dimensions: [dim_branch.region, dim_product.product_category, fact_deposit_snapshot.snapshot_date]
+  filters: [fact_deposit_snapshot.snapshot_date >= DATE '2025-07-01']
+  time_resolution: Last 12 months = snapshots 2025-07-01 through 2026-06-01
+  answer_summary: >-
+    192 rows (4 regions x 4 categories x 12 snapshots). June 2026 by region: Great Lakes $35.85B, Northeast $31.56B,
+    Rocky Mountains $30.21B, Pacific $19.91B; total $117.53B. The AtScale demo2 model returned the same four values
+    on 2026-11-26.
+  smoke_test: 'nlq_smoke_tests.sql#A1:'
+  provenance: original
+  verified: &id006 {by: smoke_test, date: '2026-11-26'}
+- id: NLQ-A2
+  question: Which branches grew deposits fastest quarter-over-quarter?
+  intent: >-
+    Rank branches by deposit growth from the end of last quarter to the end of this quarter.
+  metrics: [eom_balance, eom_balance_yoy_growth_pct]
+  dimensions: [dim_branch.branch_name, dim_market.market_name, dim_market.region]
+  filters:
+  - fact_deposit_snapshot.snapshot_date IN (DATE '2026-03-01', DATE '2026-06-01')
+  time_resolution: QoQ = 2026-06-01 snapshot vs 2026-03-01 snapshot
+  answer_summary: >-
+    Denver CO and Boise ID branches fill the top: Denver CO Branch #23 +10.9%, Denver CO Branch #05 +10.6%, Boise
+    ID Branch #33 +10.6%. Over the whole window those markets grew ~191% vs ~42.8% for other Rocky Mountains markets.
+  smoke_test: 'nlq_smoke_tests.sql#A2:'
+  provenance: original
+  verified: *id006
+- id: NLQ-A3
+  question: What is our deposit mix by customer segment?
+  intent: >-
+    Share of current deposits by customer segment.
+  metrics: [eom_balance, deposit_mix_share_pct]
+  dimensions: [fact_deposit_snapshot.customer_segment]
+  filters: [fact_deposit_snapshot.snapshot_date = DATE '2026-06-01']
+  time_resolution: Current = 2026-06-01 snapshot
+  answer_summary: >-
+    Mass Market $51.35B (43.7%), Mass Affluent $36.04B (30.7%), Private / HNW $20.80B (17.7%), Small Business $9.33B
+    (7.9%).
+  smoke_test: 'nlq_smoke_tests.sql#A3:'
+  provenance: original
+  verified: *id006
+- id: NLQ-A4
+  question: Where is deposit attrition highest?
+  intent: >-
+    Find the region and segment losing the most accounts recently.
+  metrics: [accounts_closed, deposit_closure_rate]
+  dimensions: [dim_branch.region, fact_deposit_snapshot.customer_segment]
+  filters: [fact_deposit_snapshot.snapshot_date >= DATE '2026-04-01']
+  time_resolution: Last quarter = snapshots 2026-04-01 through 2026-06-01
+  answer_summary: >-
+    Pacific / Mass Market leads with 215,755 closures in the quarter, 2.9x the next (Great Lakes / Mass Market 74,866);
+    its monthly closure rate is 4.3% vs 0.8% elsewhere since 2026-03, and its balance fell from $9.18B (2026-03)
+    to $8.08B (2026-06).
+  smoke_test: 'nlq_smoke_tests.sql#A4:'
+  provenance: original
+  verified: *id006
+- id: NLQ-B1
+  question: What were home equity (HELOC) originations by state, this quarter vs last?
+  intent: >-
+    Compare HELOC bookings by state across the last two quarters.
+  metrics: [loan_count, loan_amount_originated]
+  dimensions: [dim_market.state, dim_date.quarter_name]
+  filters: [dim_product.product_name = 'Home Equity Line (HELOC)', fact_loan_origination.origination_date >= DATE
+      '2025-07-01']
+  time_resolution: This quarter = 2026-Q2 (Apr-Jun), last = 2026-Q1; shown from 2025-Q3
+  answer_summary: >-
+    2026-Q2: OH 1,662 loans ($149.3M), PA 737, NY 709 lead. OH+NY+PA booked 2,959 (Q1) and 3,108 (Q2) HELOCs vs
+    850-930 a quarter during 2025.
+  smoke_test: 'nlq_smoke_tests.sql#B1:'
+  provenance: original
+  verified: *id006
+- id: NLQ-B2
+  question: Show 30/60/90-day delinquency rates by loan vintage.
+  intent: >-
+    Delinquency rate by bucket for each origination cohort, as of June 2026.
+  metrics: [loan_count, dpd_30_rate, dpd_60_rate, dpd_90_rate, any_dpd_rate]
+  dimensions: [fact_loan_origination.vintage]
+  filters: []
+  time_resolution: All 36 vintages (2023-07..2026-06); status as of 2026-06
+  answer_summary: >-
+    2024-01..2024-06 vintages run 14.4-15.7% any-DPD vs 5.56% for all other vintages (2024-H1 pooled 14.66%; 90+
+    DPD 4.83% vs 1.79%).
+  smoke_test: 'nlq_smoke_tests.sql#B2:'
+  provenance: original
+  verified: *id006
+- id: NLQ-B3
+  question: Compare average loan size and rate across mortgage vs HELOC.
+  intent: >-
+    Loan size and pricing by mortgage and home-equity product.
+  metrics: [average_loan_size, average_interest_rate, loan_count]
+  dimensions: [dim_product.product_name]
+  filters: ['dim_product.product_category IN (''Mortgage'', ''Home Equity'')']
+  time_resolution: All originations in the window
+  answer_summary: >-
+    30-Year Fixed $315,968 @ 6.39%; 15-Year Fixed $262,366 @ 5.83%; HELOC $88,451 @ 8.59%; Home Equity Loan $51,590
+    @ 7.88%.
+  smoke_test: 'nlq_smoke_tests.sql#B3:'
+  provenance: original
+  verified: *id006
+- id: NLQ-B4
+  question: Which markets have the highest indirect auto loan volume?
+  intent: >-
+    Rank markets by indirect auto originations.
+  metrics: [loan_count, loan_amount_originated, any_dpd_rate]
+  dimensions: [dim_market.market_name, dim_market.state]
+  filters: [dim_product.product_name = 'Indirect Auto Loan']
+  time_resolution: All originations in the window
+  answer_summary: >-
+    Cleveland OH 6,952 loans ($237.2M), Detroit MI 5,488, Columbus OH 4,572, Buffalo NY 3,822: together 34.7% of
+    60,000 indirect auto loans. Indirect auto any-DPD is 11.54%, the highest product (AtScale demo2 model, 2026-11-26:
+    0.11542).
+  smoke_test: 'nlq_smoke_tests.sql#B4:'
+  provenance: original
+  verified: *id006
+- id: NLQ-C1
+  question: Show commercial payments fee revenue by product and industry vertical, YTD.
+  intent: >-
+    Year-to-date fee revenue cut by payments product and client vertical.
+  metrics: [fee_revenue, fee_revenue_ytd]
+  dimensions: [dim_customer.industry_vertical, dim_product.product_name]
+  filters: [fact_payment_transaction.activity_month >= DATE '2026-01-01']
+  time_resolution: YTD = 2026-01 through 2026-06
+  answer_summary: >-
+    Healthcare / Domestic Wire $28.23M and Technology / Domestic Wire $20.36M top the list. YTD by vertical: Healthcare
+    $102.52M, Technology $81.72M, Industrial $57.46M; by product Domestic Wire $100.63M and Commercial Card $71.64M
+    lead. Total YTD $373.4M.
+  smoke_test: 'nlq_smoke_tests.sql#C1:'
+  provenance: original
+  verified: *id006
+- id: NLQ-C2
+  question: Which treasury / payment products are growing fastest year-over-year?
+  intent: >-
+    Rank payments products by fee revenue growth.
+  metrics: [fee_revenue, fee_revenue_growth_vs_first_12mo_pct, fee_revenue_yoy_growth_pct]
+  dimensions: [dim_product.product_name]
+  filters: []
+  time_resolution: Last 12 months (2025-07..2026-06) vs first 12 months (2023-07..2024-06), as the smoke test computes
+    it
+  answer_summary: >-
+    Real-Time Payments +109.4% ($4.90M to $10.27M) and Commercial Card +72.6% ($78.14M to $134.84M) lead, then Merchant
+    Services +34.6% and FX & Cross-Border +34.1%.
+  smoke_test: 'nlq_smoke_tests.sql#C2:'
+  provenance: original
+  verified: *id006
+- id: NLQ-C3
+  question: What is payments revenue growth year-over-year?
+  intent: >-
+    Total payments fee revenue growth against a year earlier.
+  metrics: [fee_revenue, fee_revenue_prior_year, fee_revenue_yoy_growth_pct]
+  dimensions: []
+  filters: []
+  time_resolution: Last 12 months (2025-07..2026-06) vs prior 12 months (2024-07..2025-06); YTD 2026 vs YTD 2025
+    alongside
+  answer_summary: >-
+    +16.8% ($723.4M vs $619.2M); YTD 2026 $373.4M vs $320.6M, +16.5%. First-12 to last-12 months is +36.5%, which
+    is two years of growth.
+  smoke_test: 'nlq_smoke_tests.sql#C3:'
+  provenance: original
+  verified: *id006
+- id: NLQ-C4
+  question: Who are our top fee-income commercial clients this quarter?
+  intent: >-
+    Top commercial clients by fee revenue in the current quarter.
+  metrics: [fee_revenue]
+  dimensions: [dim_customer.customer_name, dim_customer.industry_vertical, dim_customer.segment]
+  filters: [fact_payment_transaction.activity_month >= DATE '2026-04-01']
+  time_resolution: This quarter = 2026-Q2 (Apr-Jun)
+  answer_summary: >-
+    Technology Group 05845 $0.57M, Technology Holdings 07334 $0.43M, Technology Systems 00715 $0.40M, Healthcare
+    Partners 00182 $0.38M lead; the top 15 run down smoothly to $0.29M.
+  smoke_test: 'nlq_smoke_tests.sql#C4:'
+  provenance: original
+  verified: *id006
+- id: NLQ-D1
+  question: Show loan commitments and outstandings by sector and region.
+  intent: >-
+    Current commercial commitments and drawn balances by client industry and region.
+  metrics: [commitment_amount, outstanding_balance]
+  dimensions: [dim_customer.industry_vertical, dim_customer.region]
+  filters:
+  - fact_loan_facility_snapshot.snapshot_date = DATE '2026-06-01'
+  time_resolution: Current = 2026-06-01 snapshot
+  answer_summary: >-
+    28 vertical x region rows; Healthcare / Great Lakes leads with $5.70B committed and $4.42B outstanding. Totals
+    $91.41B committed, $69.40B outstanding.
+  smoke_test: 'nlq_smoke_tests.sql#D1:'
+  provenance: original
+  verified: *id006
+- id: NLQ-D2
+  question: What is the credit-quality (risk rating) mix of the portfolio?
+  intent: >-
+    Share of current outstandings by regulatory class and grade.
+  metrics: [outstanding_balance, risk_class_share_pct]
+  dimensions: [dim_risk_rating.regulatory_class, dim_risk_rating.rating_grade]
+  filters:
+  - fact_loan_facility_snapshot.snapshot_date = DATE '2026-06-01'
+  time_resolution: Current = 2026-06-01 snapshot
+  answer_summary: >-
+    Pass 84.2% (4-6 Acceptable $36.11B, 1-3 Strong $22.34B), Criticized 9.7% ($6.70B), Classified 6.2% (Substandard
+    $3.59B, Doubtful $0.66B). The AtScale demo2 model returned Pass $58.45B, Criticized $6.70B, Classified $4.25B
+    on 2026-11-26.
+  smoke_test: 'nlq_smoke_tests.sql#D2:'
+  provenance: original
+  verified: *id006
+- id: NLQ-D3
+  question: Which sectors have rising non-performing balances?
+  intent: >-
+    Find industries whose non-performing balances grew over the last six months.
+  metrics: [nonperforming_balance, npl_ratio]
+  dimensions: [dim_customer.industry_vertical, fact_loan_facility_snapshot.snapshot_date]
+  filters:
+  - fact_loan_facility_snapshot.snapshot_date >= DATE '2025-12-01'
+  time_resolution: Final 6 months = snapshots 2025-12-01 through 2026-06-01
+  answer_summary: >-
+    Real Estate rises from $421.6M to $1,440.7M; every other vertical moves by less than $70M. The jump lands in
+    2026-04. Total NPL ratio 4.71% to 6.12%.
+  smoke_test: 'nlq_smoke_tests.sql#D3:'
+  provenance: original
+  verified: *id006
+- id: NLQ-D4
+  question: Show net interest margin (NIM) by loan type over the last 8 quarters.
+  intent: >-
+    NIM trend by commercial product.
+  metrics: [net_interest_margin_bps]
+  dimensions: [dim_product.product_name, dim_date.quarter_name]
+  filters: []
+  time_resolution: Last 8 quarters = Q3 2024 through Q2 2026 (the smoke test returns all 12 quarters)
+  answer_summary: >-
+    Flat by quarter because NIM is fixed per facility: CRE Bridge ~539 bps (highest), CRE Construction ~410, C&I
+    Revolving ~367, C&I Term ~310, Equipment Finance ~289, CRE Term ~271 (lowest).
+  smoke_test: 'nlq_smoke_tests.sql#D4:'
+  provenance: original
+  verified: *id006
+- id: NLQ-X1
+  question: Show total balances across Consumer and Commercial by region.
+  intent: >-
+    Consumer deposits and commercial outstandings side by side for each region.
+  metrics: [eom_balance, outstanding_balance]
+  dimensions: [dim_branch.region, dim_customer.region]
+  filters:
+  - fact_deposit_snapshot.snapshot_date = DATE '2026-06-01'
+  - fact_loan_facility_snapshot.snapshot_date = DATE '2026-06-01'
+  time_resolution: Current = 2026-06-01 snapshot
+  answer_summary: >-
+    Deposits / commercial outstandings: Great Lakes $35.85B / $23.68B, Northeast $31.56B / $20.81B, Pacific $19.91B
+    / $14.01B, Rocky Mountains $30.21B / $10.90B. Consumer loan balances are not included.
+  smoke_test: 'nlq_smoke_tests.sql#X1:'
+  provenance: original
+  verified: *id006
+- id: NLQ-X2
+  question: Which regions over-index on commercial vs consumer?
+  intent: >-
+    Commercial share of combined balances by region.
+  metrics: [commercial_share_pct]
+  dimensions: [dim_branch.region, dim_customer.region]
+  filters:
+  - fact_deposit_snapshot.snapshot_date = DATE '2026-06-01'
+  - fact_loan_facility_snapshot.snapshot_date = DATE '2026-06-01'
+  time_resolution: Current = 2026-06-01 snapshot
+  answer_summary: >-
+    Pacific 41.3%, Great Lakes 39.8%, Northeast 39.7% commercial; Rocky Mountains 26.5%, consumer-heavy after its
+    deposit surge.
+  smoke_test: 'nlq_smoke_tests.sql#X2:'
+  provenance: original
+  verified: *id006
+engineered_stories:
+- id: A1
+  title: Rocky Mountains grows deposits fastest
+  narrative: >-
+    Deposit growth in the Rocky Mountains region runs at 2.6x the bank's 5% baseline, so it nearly doubles over
+    the window while other regions grow single or low double digits.
+  evidence: [fact_deposit_snapshot.eom_balance, dim_branch.region]
+  expected: >-
+    2023-07 to 2026-06 deposit growth: Rocky Mountains +98.6% ($15.22B to $30.21B), Great Lakes +15.3%, Northeast
+    +13.7%, Pacific +6.5%. June 2026 YoY: Rocky Mountains +28.3%, Pacific -1.6%. AtScale demo2 model matched both
+    endpoints for every region on 2026-11-26.
+  nlqs: [NLQ-A1, NLQ-A2]
+  provenance: original
+  verified: *id006
+- id: A2
+  title: Pacific Mass Market deposit attrition spike
+  narrative: >-
+    From March 2026 Pacific-region Mass Market deposits run off an extra 4.5% a month and close an extra 3.5% of
+    accounts a month.
+  evidence: [fact_deposit_snapshot.accounts_closed, fact_deposit_snapshot.account_count, fact_deposit_snapshot.customer_segment,
+    dim_branch.region]
+  expected: >-
+    Pacific Mass Market monthly closure rate 0.8% through 2026-02, then 4.3% (78,251 closures in 2026-03 vs 14,510
+    in 2026-02); balance $9.18B (2026-03) to $8.08B (2026-06). Last quarter it has 215,755 closures, 2.9x the next
+    region-segment.
+  nlqs: [NLQ-A4]
+  provenance: original
+  verified: *id006
+- id: A3
+  title: Breakout branches in Denver and Boise
+  narrative: >-
+    Every branch in the Denver CO and Boise ID markets grows deposits 3.4x faster than its region.
+  evidence: [fact_deposit_snapshot.eom_balance, dim_market.market_name, dim_branch.branch_name]
+  expected: >-
+    Window growth: Denver CO +191.0%, Boise ID +190.9% vs +42.7-42.9% for the other Rocky Mountains markets. Their
+    branches top the 2026-Q2 QoQ ranking at +10.4-10.9%.
+  nlqs: [NLQ-A2]
+  provenance: original
+  verified: *id006
+- id: B1
+  title: HELOC surge in OH, NY and PA
+  narrative: >-
+    HELOC bookings in Ohio, New York and Pennsylvania run at 3.2x their normal rate from January 2026.
+  evidence: [fact_loan_origination.origination_date, dim_market.state, dim_product.product_name]
+  expected: >-
+    OH+NY+PA HELOCs: 856-931 a quarter in 2025, 2,959 in 2026-Q1 and 3,108 in 2026-Q2; other states stay ~1,900-2,100.
+    2026-Q2 OH 1,662, PA 737, NY 709. (The _facts.py docstring says NY/OH/CO; _config.py and the data say OH/NY/PA.)
+  nlqs: [NLQ-B1]
+  provenance: original
+  verified: *id006
+- id: B2
+  title: Bad 2024-H1 vintage
+  narrative: >-
+    Loans booked January-June 2024 carry 2.6x the delinquency probability of other vintages.
+  evidence: [fact_loan_origination.vintage, fact_loan_origination.delinquency_status]
+  expected: >-
+    2024-H1 any-DPD 14.66% (range 14.4-15.7% by month) vs 5.56% for other vintages; 90+ DPD 4.83% vs 1.79%. use_case.md's
+    ~15% vs ~6% holds.
+  nlqs: [NLQ-B2]
+  provenance: original
+  verified: *id006
+- id: B3
+  title: Indirect auto has the worst delinquency
+  narrative: >-
+    Indirect auto loans have the highest base delinquency of any consumer product.
+  evidence: [fact_loan_origination.delinquency_status, dim_product.product_name]
+  expected: >-
+    Any-DPD by product: Indirect Auto 11.54%, Marine & RV 7.10%, Home Equity Loan 6.58%, HELOC 5.69%, 30-yr 3.96%,
+    15-yr 2.57%. AtScale demo2 model: Indirect Auto 0.11542, HELOC 0.05695, 30-yr 0.03958 (2026-11-26).
+  nlqs: [NLQ-B4]
+  provenance: original
+  verified: *id006
+- id: B4
+  title: Indirect auto concentrated in four markets
+  narrative: >-
+    Indirect auto bookings are weighted 2.4x in Cleveland OH, Columbus OH, Buffalo NY and Detroit MI.
+  evidence: [fact_loan_origination.market_id, dim_market.market_name, dim_product.product_name]
+  expected: >-
+    Top four markets by auto loans: Cleveland OH 6,952, Detroit MI 5,488, Columbus OH 4,572, Buffalo NY 3,822; 34.7%
+    of the 60,000 auto loans.
+  nlqs: [NLQ-B4]
+  provenance: original
+  verified: *id006
+- id: C1
+  title: Healthcare and Technology over-index on fees
+  narrative: >-
+    Healthcare (x1.7) and Technology (x1.6) clients generate more payments activity per client than other verticals.
+  evidence: [fact_payment_transaction.fee_revenue_usd, dim_customer.industry_vertical]
+  expected: >-
+    Window fee share: Healthcare 27.5% ($514.2M, $448K per client), Technology 22.1% ($413.6M, $419K per client),
+    vs $216K-$278K per client for the other verticals. YTD 2026: Healthcare $102.52M, Technology $81.72M.
+  nlqs: [NLQ-C1]
+  provenance: original
+  verified: *id006
+- id: C2
+  title: Real-Time Payments and Commercial Card grow fastest
+  narrative: >-
+    RTP grows 34%/yr and Commercial Card 22%/yr against 3-8% for the other payments products.
+  evidence: [fact_payment_transaction.fee_revenue_usd, dim_product.product_name, fact_payment_transaction.activity_month]
+  expected: >-
+    Last 12 vs first 12 months: Real-Time Payments +109.4% ($4.90M to $10.27M; use_case.md says ~2x), Commercial
+    Card +72.6% ($78.14M to $134.84M; use_case.md says ~1.7x).
+  nlqs: [NLQ-C2]
+  provenance: original
+  verified: *id006
+- id: C3
+  title: Double-digit payments fee growth
+  narrative: >-
+    Blended commercial payments fee revenue grows at a double-digit annual rate.
+  evidence: [fact_payment_transaction.fee_revenue_usd, fact_payment_transaction.activity_month]
+  expected: >-
+    YoY (last 12 vs prior 12 months) +16.8% ($723.4M vs $619.2M); YTD 2026 vs 2025 +16.5%. DISCREPANCY: use_case.md
+    says ~15% from the first 12 to the last 12 months, but that comparison is +36.5% ($530.1M to $723.4M). _config.py
+    describes a ~10% CAGR; the data shows ~17%.
+  nlqs: [NLQ-C3]
+  provenance: original
+  verified: *id006
+- id: C4
+  title: A dozen marquee clients
+  narrative: >-
+    Twelve randomly chosen payments clients carry a 9x activity multiplier.
+  evidence: [fact_payment_transaction.fee_revenue_usd, dim_customer.customer_name]
+  expected: >-
+    Weak in the data: 2026-Q2 top clients Technology Group 05845 $0.57M, Technology Holdings 07334 $0.43M, Technology
+    Systems 00715 $0.40M, declining smoothly to $0.29M at rank 15 with no clear break after 12. The top 12 clients
+    over the window earn $47.1M, 2.5% of fee revenue, averaging 12.8x the other clients.
+  nlqs: [NLQ-C4]
+  provenance: original
+  verified: *id006
+- id: D1
+  title: Real Estate CRE turns non-performing
+  narrative: >-
+    22% of Real Estate-vertical CRE Term and Bridge facilities migrate to Special Mention in January 2026 and to
+    Substandard (non-performing) from April 2026.
+  evidence: [fact_loan_facility_snapshot.is_nonperforming, fact_loan_facility_snapshot.outstanding_balance, dim_customer.industry_vertical,
+    dim_product.product_name]
+  expected: >-
+    Real Estate non-performing balance $421.6M (2025-12) to $1,440.7M (2026-06), a step change in 2026-04 rather
+    than a steady rise (it dips to $183.6M in 2026-01..03 as migrating facilities pass through Special Mention).
+    NPL share of Real Estate CRE Term+Bridge 2.5% to 20.5% (use_case.md: ~21%); of all Real Estate CRE 2.9% to 15.2%.
+    Total NPL ratio 4.71% to 6.12%.
+  nlqs: [NLQ-D3]
+  provenance: original
+  verified: *id006
+- id: D2
+  title: Credit-quality mix
+  narrative: >-
+    Facilities are booked 34/52/9/4/1% across the five grades, plus the D1 migration.
+  evidence: [fact_loan_facility_snapshot.outstanding_balance, dim_risk_rating.regulatory_class]
+  expected: >-
+    June 2026 outstandings: Pass 84.2%, Criticized 9.7%, Classified 6.2% (use_case.md: ~84/10/6). AtScale demo2
+    model: Pass $58.45B, Criticized $6.70B, Classified $4.25B (2026-11-26).
+  nlqs: [NLQ-D2]
+  provenance: original
+  verified: *id006
+- id: X1
+  title: Rocky Mountains skews consumer
+  narrative: >-
+    Because Rocky Mountains deposits double while its commercial book grows normally, it is the most consumer-heavy
+    region.
+  evidence: [fact_deposit_snapshot.eom_balance, fact_loan_facility_snapshot.outstanding_balance, dim_branch.region,
+    dim_customer.region]
+  expected: >-
+    June 2026 commercial share: Rocky Mountains 26.5% vs Pacific 41.3%, Great Lakes 39.8%, Northeast 39.7%.
+  nlqs: [NLQ-X1, NLQ-X2]
+  provenance: original
+  verified: *id006
+- id: X2
+  title: NIM is set by product and flat over time
+  narrative: >-
+    Not planted as a story: each facility's NIM is fixed at booking, so margin differs by product but barely moves
+    by quarter.
+  evidence: [fact_loan_facility_snapshot.nim_bps, dim_product.product_name]
+  expected: >-
+    Average NIM by quarter stays at 345-346 bps from Q3 2023 to Q2 2026. By product: CRE Bridge 539, CRE Construction
+    410, C&I Revolving 367, C&I Term 310, Equipment Finance 289, CRE Term 271 bps (use_case.md: Bridge highest,
+    Term lowest, confirmed).
+  nlqs: [NLQ-D4]
+  provenance: discovered
+  verified: *id006
